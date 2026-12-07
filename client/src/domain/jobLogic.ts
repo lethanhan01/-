@@ -187,12 +187,40 @@ export function formatVnd(amount: number): string {
 
 export type CriteriaRatingKey = keyof CriteriaRatings;
 
-export const CRITERIA_RATING_ITEMS: { key: CriteriaRatingKey; label: string }[] = [
-  { key: 'salaryTransparency', label: 'Minh bạch lương' },
-  { key: 'environment', label: 'Môi trường' },
-  { key: 'scheduleFlexibility', label: 'Linh hoạt lịch' },
-  { key: 'benefits', label: 'Chế độ & Đãi ngộ' },
-  { key: 'jobQuality', label: 'Chất lượng công việc' },
+export const REPUTATION_TOOLTIP =
+  'Điểm uy tín tích lũy khi sinh viên đăng đánh giá xác thực (+10đ), chia sẻ tin an toàn (+15đ) hoặc được cộng đồng bình chọn hữu ích.';
+
+export const CRITERIA_RATING_ITEMS: {
+  key: CriteriaRatingKey;
+  label: string;
+  description: string;
+}[] = [
+  {
+    key: 'salaryTransparency',
+    label: 'Minh bạch lương',
+    description: 'Lương thực nhận có đúng như tin tuyển dụng, trả đúng hạn và không thu phí ẩn.',
+  },
+  {
+    key: 'environment',
+    label: 'Môi trường',
+    description: 'Thái độ của quản lý, đồng nghiệp và mức độ an toàn, thoải mái tại nơi làm việc.',
+  },
+  {
+    key: 'scheduleFlexibility',
+    label: 'Linh hoạt lịch',
+    description:
+      'Mức độ hỗ trợ đổi ca, sắp xếp giờ làm phù hợp với lịch học và lịch thi của sinh viên.',
+  },
+  {
+    key: 'benefits',
+    label: 'Chế độ & Đãi ngộ',
+    description: 'Phụ cấp ăn uống, gửi xe, thưởng lễ/tết, tăng lương hoặc hỗ trợ đồng phục.',
+  },
+  {
+    key: 'jobQuality',
+    label: 'Chất lượng công việc',
+    description: 'Khối lượng công việc thực tế có đúng mô tả và giúp tích lũy kỹ năng hay không.',
+  },
 ];
 
 export type StarBucket = 5 | 4 | 3 | 2 | 1;

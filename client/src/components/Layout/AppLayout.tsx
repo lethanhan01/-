@@ -1,5 +1,6 @@
 import {
   IconCalendarTime,
+  IconHelp,
   IconHistory,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
@@ -31,6 +32,7 @@ import {
 } from '@mantine/core';
 import { useLocalStorage } from '@mantine/hooks';
 import { modals } from '@mantine/modals';
+import { REPUTATION_TOOLTIP } from '../../domain/jobLogic';
 import { useAppState } from '../../state/AppStateContext';
 import { useAuthMock } from '../../state/AuthMockContext';
 import classes from './AppLayout.module.css';
@@ -193,9 +195,16 @@ export function AppLayout() {
                       <Badge size="xs" color="success">
                         Đã đăng nhập
                       </Badge>
-                      <Badge size="xs" color="brand" className="app-tabular">
-                        {state.profile.reputationPoints}đ uy tín
-                      </Badge>
+                      <Tooltip label={REPUTATION_TOOLTIP} multiline w={240} withArrow>
+                        <Badge
+                          size="xs"
+                          color="brand"
+                          className="app-tabular"
+                          rightSection={<IconHelp size={11} />}
+                        >
+                          {state.profile.reputationPoints}đ uy tín
+                        </Badge>
+                      </Tooltip>
                     </Group>
                   </Stack>
                 </Menu.Label>

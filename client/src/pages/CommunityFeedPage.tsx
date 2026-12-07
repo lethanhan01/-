@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
+  IconAward,
   IconBuildingStore,
+  IconFilter,
+  IconHelp,
   IconMessageCircle,
   IconPlus,
   IconSearch,
@@ -21,17 +24,23 @@ import {
   Modal,
   Paper,
   Rating,
+  Select,
   SimpleGrid,
   Stack,
   Text,
   TextInput,
   Title,
+  Tooltip,
   UnstyledButton,
 } from '@mantine/core';
 import { useDebouncedValue, useDisclosure } from '@mantine/hooks';
 import { PostComposerModal } from '../components/Modals/PostComposerModal';
 import { PHOTO_FALLBACK } from '../data/seedData';
-import { computePostOverallRating, CRITERIA_RATING_ITEMS } from '../domain/jobLogic';
+import {
+  computePostOverallRating,
+  CRITERIA_RATING_ITEMS,
+  REPUTATION_TOOLTIP,
+} from '../domain/jobLogic';
 import { CommunityPost, Company, PostType } from '../domain/types';
 import { useAppState } from '../state/AppStateContext';
 import classes from './CommunityFeedPage.module.css';
@@ -80,6 +89,18 @@ function CommunityPostCard({
                 <Text size="sm" fw={700}>
                   {post.authorName}
                 </Text>
+                <Tooltip label={REPUTATION_TOOLTIP} multiline w={240} withArrow>
+                  <Badge
+                    size="xs"
+                    color="brand"
+                    variant="light"
+                    leftSection={<IconAward size={11} />}
+                    rightSection={<IconHelp size={11} />}
+                    className="app-tabular"
+                  >
+                    {post.authorReputationPoints ?? 0}đ uy tín
+                  </Badge>
+                </Tooltip>
                 {post.verifiedWorker ? (
                   <Badge size="xs" color="success" leftSection={<IconShieldCheck size={11} />}>
                     Đã từng làm việc
@@ -263,6 +284,9 @@ export function CommunityFeedPage() {
     Boolean(initialCompose)
   );
   const [query, setQuery] = useState('');
+  const [sortFilter, setSortFilter] = useState<
+    'newest' | 'rating-desc' | 'rating-asc' | 'warnings'
+  >('newest');
   const [debouncedQuery] = useDebouncedValue(query, 200);
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
@@ -284,19 +308,57 @@ export function CommunityFeedPage() {
 
   const filteredPosts = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase();
-    const matched = q
-      ? state.posts.filter((post) => {
-          const companyName = post.companyId ? (companyMap.get(post.companyId)?.name ?? '') : '';
-          const haystack =
-            `${post.title} ${post.content} ${post.authorName} ${companyName}`.toLowerCase();
-          return haystack.includes(q);
-        })
-      : state.posts;
+    const matched = state.posts.filter((post) => {
+      if (post.type === 'question') {
+        return false;
+      }
 
-    return [...matched].sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
-  }, [state.posts, debouncedQuery, companyMap]);
+      if (sortFilter === 'warnings') {
+        const rating = post.criteriaRatings ? computePostOverallRating(post.criteriaRatings) : 0;
+        const isWarningOrLowRated = post.type === 'warning' || (rating > 0 && rating <= 2.5);
+        if (!isWarningOrLowRated) {
+          return false;
+        }
+      }
+
+      if (q) {
+        const companyName = post.companyId ? (companyMap.get(post.companyId)?.name ?? '') : '';
+        const haystack =
+          `${post.title} ${post.content} ${post.authorName} ${companyName}`.toLowerCase();
+        return haystack.includes(q);
+      }
+
+      return true;
+    });
+
+    return [...matched].sort((a, b) => {
+      if (sortFilter === 'rating-desc') {
+        const ra = a.criteriaRatings ? computePostOverallRating(a.criteriaRatings) : -1;
+        const rb = b.criteriaRatings ? computePostOverallRating(b.criteriaRatings) : -1;
+        if (rb !== ra) {
+          return rb - ra;
+        }
+      }
+      if (sortFilter === 'rating-asc') {
+        const ra =
+          a.type === 'warning'
+            ? 0
+            : a.criteriaRatings
+              ? computePostOverallRating(a.criteriaRatings)
+              : 6;
+        const rb =
+          b.type === 'warning'
+            ? 0
+            : b.criteriaRatings
+              ? computePostOverallRating(b.criteriaRatings)
+              : 6;
+        if (ra !== rb) {
+          return ra - rb;
+        }
+      }
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+  }, [state.posts, debouncedQuery, companyMap, sortFilter]);
 
   const handleOpenComposer = () => {
     openComposer();
@@ -342,16 +404,33 @@ export function CommunityFeedPage() {
 
   return (
     <Stack gap="md">
-      <Group gap="sm" wrap="nowrap">
+      <Group gap="sm" wrap="wrap">
         <TextInput
           flex={1}
+          miw={220}
           placeholder="Tìm theo nội dung, tên công ty, người đăng..."
           leftSection={<IconSearch size={16} />}
           value={query}
           onChange={(e) => setQuery(e.currentTarget.value)}
         />
+        <Select
+          aria-label="Lọc và sắp xếp đánh giá"
+          w={{ base: '100%', sm: 230 }}
+          leftSection={<IconFilter size={16} />}
+          value={sortFilter}
+          onChange={(v) =>
+            setSortFilter((v as 'newest' | 'rating-desc' | 'rating-asc' | 'warnings') || 'newest')
+          }
+          allowDeselect={false}
+          data={[
+            { value: 'newest', label: 'Mới nhất' },
+            { value: 'rating-desc', label: 'Từ 5 sao trở xuống' },
+            { value: 'rating-asc', label: 'Từ 1 sao trở lên' },
+            { value: 'warnings', label: 'Chỉ hiện cảnh báo / phốt' },
+          ]}
+        />
         <Button leftSection={<IconPlus size={17} />} onClick={handleOpenComposer}>
-          Đăng bài mới
+          Đăng đánh giá
         </Button>
       </Group>
 
