@@ -1159,6 +1159,7 @@ export function createSeedState(nowMs: number = Date.now()): PersistedAppState {
         authorId: 'peer-bao',
         authorName: 'Trần Gia Bảo',
         authorUniversity: 'ĐH Bách Khoa - ĐHQG TP.HCM',
+        authorReputationPoints: 185,
         verifiedWorker: true,
         title: 'Review chi tiết 8 tháng làm Barista tại Highlands Nhà Văn Hóa SV',
         content:
@@ -1201,6 +1202,7 @@ export function createSeedState(nowMs: number = Date.now()): PersistedAppState {
         authorId: 'peer-huy',
         authorName: 'Phạm Quốc Huy',
         authorUniversity: 'ĐH Sư phạm Kỹ thuật TP.HCM',
+        authorReputationPoints: 120,
         verifiedWorker: false,
         title: 'Cảnh báo: Cơ sở Sự kiện Ánh Dương đòi cọc 450k tiền đồng phục',
         content:
@@ -1228,6 +1230,7 @@ export function createSeedState(nowMs: number = Date.now()): PersistedAppState {
         authorId: 'peer-ngan',
         authorName: 'Võ Kim Ngân',
         authorUniversity: 'ĐH KHXH&NV - ĐHQG TP.HCM',
+        authorReputationPoints: 140,
         verifiedWorker: true,
         title: 'Môi trường cực kỳ nhẹ nhàng tại Nhà sách Cá Chép Võ Văn Tần',
         content:
@@ -1280,6 +1283,7 @@ export function createSeedState(nowMs: number = Date.now()): PersistedAppState {
         authorId: 'peer-linh',
         authorName: 'Nguyễn Ngọc Linh',
         authorUniversity: 'ĐH Ngoại thương CS2',
+        authorReputationPoints: 95,
         verifiedWorker: true,
         title: 'Trợ giảng Anh ngữ Horizon Hàng Xanh — Lương 55k/h chuẩn hợp đồng',
         content:
@@ -1305,6 +1309,7 @@ export function createSeedState(nowMs: number = Date.now()): PersistedAppState {
         authorId: 'peer-nam',
         authorName: 'Hoàng Nhật Nam',
         authorUniversity: 'ĐH Công nghệ Thông tin - ĐHQG TP.HCM',
+        authorReputationPoints: 160,
         verifiedWorker: true,
         title: 'Trải nghiệm 4 tháng soạn đơn online tại Co.opXtra Linh Trung',
         content:
@@ -1331,6 +1336,7 @@ export function createSeedState(nowMs: number = Date.now()): PersistedAppState {
         authorId: 'peer-duyen',
         authorName: 'Trần Thị Mỹ Duyên',
         authorUniversity: 'ĐH Kinh tế - Luật - ĐHQG TP.HCM',
+        authorReputationPoints: 110,
         verifiedWorker: true,
         title: 'Ca chiều cuối tuần Co.opXtra Linh Trung khá linh hoạt cho lịch học',
         content:
@@ -1356,6 +1362,7 @@ export function createSeedState(nowMs: number = Date.now()): PersistedAppState {
         authorId: 'peer-khoi',
         authorName: 'Lê Minh Khôi',
         authorUniversity: 'ĐH Giao thông Vận tải TP.HCM',
+        authorReputationPoints: 75,
         verifiedWorker: true,
         title: 'Lương 34k/h ổn định, giờ cao điểm cuối tuần đơn hơi nhiều',
         content:

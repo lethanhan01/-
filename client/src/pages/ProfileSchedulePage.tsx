@@ -4,6 +4,7 @@ import {
   IconCalendarTime,
   IconCheck,
   IconFileSpreadsheet,
+  IconHelp,
   IconHistory,
   IconIdBadge2,
   IconTrash,
@@ -29,12 +30,13 @@ import {
   Textarea,
   TextInput,
   Title,
+  Tooltip,
   UnstyledButton,
 } from '@mantine/core';
 import { Dropzone } from '@mantine/dropzone';
 import { useForm } from '@mantine/form';
 import { notifications } from '@mantine/notifications';
-import { computeFreeSummary } from '../domain/jobLogic';
+import { computeFreeSummary, REPUTATION_TOOLTIP } from '../domain/jobLogic';
 import {
   createEmptyBusyMap,
   parseCsvSchedule,
@@ -593,14 +595,17 @@ export function ProfileSchedulePage() {
             </Stack>
           </Group>
 
-          <Badge
-            size="lg"
-            color="brand"
-            leftSection={<IconAward size={16} />}
-            className="app-tabular"
-          >
-            {state.profile.reputationPoints} điểm uy tín
-          </Badge>
+          <Tooltip label={REPUTATION_TOOLTIP} multiline w={260} withArrow>
+            <Badge
+              size="lg"
+              color="brand"
+              leftSection={<IconAward size={16} />}
+              rightSection={<IconHelp size={14} />}
+              className="app-tabular"
+            >
+              {state.profile.reputationPoints} điểm uy tín
+            </Badge>
+          </Tooltip>
         </Group>
       </Card>
 

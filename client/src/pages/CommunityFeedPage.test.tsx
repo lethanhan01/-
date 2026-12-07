@@ -29,12 +29,20 @@ function renderCommunityRoute(initialEntry = '/community') {
 }
 
 describe('CommunityFeedPage (MH-04 & CS-02)', () => {
-  it('renders posts with images and star ratings and filters by search query', async () => {
+  it('renders review/warning posts with reputation, hides questions, and filters by search and warnings', async () => {
     const user = userEvent.setup();
     renderCommunityRoute();
 
-    expect(screen.getAllByAltText(/Ảnh minh chứng/i).length).toBeGreaterThanOrEqual(5);
+    expect(screen.getAllByAltText(/Ảnh minh chứng/i).length).toBeGreaterThanOrEqual(4);
     expect(screen.getAllByText(/\/ 5 sao/i).length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByText('185đ uy tín')).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Hỏi kinh nghiệm làm CTV đóng gói Co\.opXtra Linh Trung/i)
+    ).not.toBeInTheDocument();
+
+    const filterSelect = screen.getByRole('combobox', { name: /Lọc và sắp xếp đánh giá/i });
+    await user.click(filterSelect);
+    await user.click(screen.getByRole('option', { name: /Chỉ hiện cảnh báo \/ phốt/i }));
 
     const searchInput = screen.getByPlaceholderText(/Tìm theo nội dung, tên công ty/i);
     expect(searchInput).toBeInTheDocument();
@@ -48,11 +56,14 @@ describe('CommunityFeedPage (MH-04 & CS-02)', () => {
     const user = userEvent.setup();
     renderCommunityRoute();
 
-    await user.click(screen.getByRole('button', { name: /Đăng bài mới/i }));
+    await user.click(screen.getByRole('button', { name: /Đăng đánh giá/i }));
     const dialog = await screen.findByRole('dialog');
 
     expect(within(dialog).getByText(/Chế độ & Đãi ngộ/i)).toBeInTheDocument();
     expect(within(dialog).getByText(/Chất lượng công việc/i)).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole('button', { name: /Giải thích tiêu chí Minh bạch lương/i })
+    ).toBeInTheDocument();
 
     await user.type(within(dialog).getByLabelText(/^Tiêu đề/i), 'Review Highlands');
     await user.type(

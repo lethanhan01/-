@@ -140,6 +140,7 @@ export interface CommunityPost {
   authorId: string;
   authorName: string;
   authorUniversity: string;
+  authorReputationPoints?: number;
   verifiedWorker: boolean;
   title: string;
   content: string;

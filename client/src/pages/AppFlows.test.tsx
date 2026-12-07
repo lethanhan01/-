@@ -121,7 +121,7 @@ describe('Student Part-Time App Flows', () => {
     const user = userEvent.setup();
     renderAppRoute('/community');
 
-    await user.click(screen.getByRole('button', { name: /Đăng bài mới/i }));
+    await user.click(screen.getByRole('button', { name: /Đăng đánh giá/i }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByText(/Hỏi đáp \/ Cảnh báo/i)).not.toBeInTheDocument();
     expect(within(dialog).queryByText(/Chia sẻ tin uy tín lên Bản đồ/i)).not.toBeInTheDocument();

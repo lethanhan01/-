@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { IconPhoto, IconTrash, IconUpload, IconX } from '@tabler/icons-react';
+import { IconHelp, IconPhoto, IconTrash, IconUpload, IconX } from '@tabler/icons-react';
 import {
   ActionIcon,
   Badge,
@@ -20,6 +20,7 @@ import {
   Text,
   Textarea,
   TextInput,
+  Tooltip,
 } from '@mantine/core';
 import { Dropzone, IMAGE_MIME_TYPE } from '@mantine/dropzone';
 import { useForm } from '@mantine/form';
@@ -192,8 +193,30 @@ function ReviewComposerForm({
         />
 
         <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-          {CRITERIA_RATING_ITEMS.map(({ key, label }) => (
-            <Input.Wrapper key={key} withAsterisk label={label} error={reviewForm.errors[key]}>
+          {CRITERIA_RATING_ITEMS.map(({ key, label, description }) => (
+            <Input.Wrapper
+              key={key}
+              withAsterisk
+              error={reviewForm.errors[key]}
+              label={
+                <Group gap={4} component="span" display="inline-flex">
+                  <Text span size="xs" fw={600}>
+                    {label}
+                  </Text>
+                  <Tooltip label={description} multiline w={240} withArrow>
+                    <ActionIcon
+                      type="button"
+                      size="xs"
+                      variant="subtle"
+                      color="neutral"
+                      aria-label={`Giải thích tiêu chí ${label}`}
+                    >
+                      <IconHelp size={13} />
+                    </ActionIcon>
+                  </Tooltip>
+                </Group>
+              }
+            >
               <Group gap="xs" mt={4}>
                 <Rating
                   color="warning"
@@ -539,7 +562,7 @@ export function PostComposerModal({ opened, onClose, prefillCompanyId }: PostCom
   const prefillKey = prefillCompanyId || 'none';
 
   return (
-    <Modal opened={opened} onClose={onClose} size="lg" title="Đăng bài mới">
+    <Modal opened={opened} onClose={onClose} size="lg" title="Đăng đánh giá">
       <ReviewComposerForm
         key={`review-${prefillKey}`}
         companyOptions={companyOptions}

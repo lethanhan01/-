@@ -420,6 +420,7 @@ export function AppStateProvider({
         authorId: state.profile.id,
         authorName: state.profile.fullName,
         authorUniversity: state.profile.university,
+        authorReputationPoints: state.profile.reputationPoints + (input.type === 'review' ? 10 : 5),
         verifiedWorker: Boolean(input.verifiedWorker),
         title: input.title,
         content: input.content,
