@@ -124,6 +124,10 @@ describe('AuthPage (Đăng nhập & Đăng ký)', () => {
     renderAuthRoute('/auth');
 
     await user.click(screen.getByRole('tab', { name: /Đăng ký tài khoản/i }));
+    const universityInput = screen.getByRole('combobox', { name: /Trường đại học/i });
+    expect(universityInput).toHaveValue('ĐH Bách Khoa Hà Nội (HUST)');
+    expect(universityInput).toHaveAttribute('readonly');
+
     await user.type(screen.getByLabelText(/Họ và tên/i), 'Lê Minh Tuấn');
     await user.type(screen.getByLabelText(/^Email/i), 'tuan@uit.edu.vn');
     await user.type(screen.getByLabelText(/Số điện thoại/i), '0909888777');
@@ -133,7 +137,7 @@ describe('AuthPage (Đăng nhập & Đăng ký)', () => {
     await user.click(screen.getByRole('button', { name: /^Tạo tài khoản$/i }));
 
     expect(
-      await screen.findByText('Lê Minh Tuấn | tuan@uit.edu.vn | ĐH Bách Khoa TP.HCM')
+      await screen.findByText('Lê Minh Tuấn | tuan@uit.edu.vn | ĐH Bách Khoa Hà Nội (HUST)')
     ).toBeInTheDocument();
     const accountStateKey = Object.keys(window.localStorage).find((key) =>
       key.startsWith('svjob_state_v1:student-')
