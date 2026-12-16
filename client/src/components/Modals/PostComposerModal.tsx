@@ -48,7 +48,6 @@ interface ReviewFormValues {
   scheduleFlexibility: number;
   benefits: number;
   jobQuality: number;
-  verifiedWorker: boolean;
 }
 
 interface QaFormValues {
@@ -110,6 +109,9 @@ function ReviewComposerForm({
 }) {
   const { actions } = useAppState();
   const [evidenceImages, setEvidenceImages] = useState<EvidenceImageItem[]>([]);
+  const [experienceStatus, setExperienceStatus] = useState<'worked' | 'interviewed' | null>(
+    'worked'
+  );
 
   const reviewForm = useForm<ReviewFormValues>({
     mode: 'uncontrolled',
@@ -122,7 +124,6 @@ function ReviewComposerForm({
       scheduleFlexibility: 0,
       benefits: 0,
       jobQuality: 0,
-      verifiedWorker: true,
     },
     validate: {
       companyId: (v) => (!v ? 'Vui lòng chọn cơ sở' : null),
@@ -157,7 +158,8 @@ function ReviewComposerForm({
       companyId: values.companyId,
       title: values.title.trim(),
       content: values.content.trim(),
-      verifiedWorker: values.verifiedWorker,
+      verifiedWorker: experienceStatus === 'worked',
+      interviewedOnly: experienceStatus === 'interviewed',
       criteriaRatings: {
         salaryTransparency: values.salaryTransparency,
         environment: values.environment,
@@ -168,6 +170,7 @@ function ReviewComposerForm({
       evidenceImages: evidenceImages.map((img) => img.url),
     });
     reviewForm.reset();
+    setExperienceStatus('worked');
     setEvidenceImages([]);
     onClose();
   };
@@ -238,11 +241,18 @@ function ReviewComposerForm({
           {...reviewForm.getInputProps('content')}
         />
 
-        <Checkbox
-          label="Đã từng làm việc / phỏng vấn tại đây"
-          key={reviewForm.key('verifiedWorker')}
-          {...reviewForm.getInputProps('verifiedWorker', { type: 'checkbox' })}
-        />
+        <Stack gap="xs">
+          <Checkbox
+            label="Đã từng làm việc"
+            checked={experienceStatus === 'worked'}
+            onChange={(e) => setExperienceStatus(e.currentTarget.checked ? 'worked' : null)}
+          />
+          <Checkbox
+            label="Chưa từng làm việc nhưng đã phỏng vấn"
+            checked={experienceStatus === 'interviewed'}
+            onChange={(e) => setExperienceStatus(e.currentTarget.checked ? 'interviewed' : null)}
+          />
+        </Stack>
 
         <Stack gap="xs">
           <Group justify="space-between">

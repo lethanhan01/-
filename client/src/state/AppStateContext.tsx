@@ -204,6 +204,7 @@ export interface CreatePostInput {
   title: string;
   content: string;
   verifiedWorker?: boolean;
+  interviewedOnly?: boolean;
   criteriaRatings?: CriteriaRatings;
   evidenceImages?: string[];
 }
@@ -422,6 +423,7 @@ export function AppStateProvider({
         authorUniversity: state.profile.university,
         authorReputationPoints: state.profile.reputationPoints + (input.type === 'review' ? 10 : 5),
         verifiedWorker: Boolean(input.verifiedWorker),
+        interviewedOnly: Boolean(input.interviewedOnly),
         title: input.title,
         content: input.content,
         criteriaRatings: input.criteriaRatings,

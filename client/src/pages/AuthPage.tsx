@@ -28,7 +28,7 @@ import {
   Title,
 } from '@mantine/core';
 import { isEmail, isNotEmpty, useForm } from '@mantine/form';
-import { UNIVERSITY_OPTIONS } from '../data/authMockData';
+import { DEFAULT_UNIVERSITY, UNIVERSITY_OPTIONS } from '../data/authMockData';
 import { useAuthMock } from '../state/AuthMockContext';
 import classes from './AuthPage.module.css';
 
@@ -92,7 +92,7 @@ export function AuthPage({ defaultTab }: { defaultTab?: AuthTabMode }) {
       fullName: '',
       email: '',
       phone: '',
-      university: UNIVERSITY_OPTIONS[0],
+      university: DEFAULT_UNIVERSITY,
       major: '',
       password: '',
       confirmPassword: '',
@@ -268,6 +268,8 @@ export function AuthPage({ defaultTab }: { defaultTab?: AuthTabMode }) {
                   <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
                     <Select
                       withAsterisk
+                      readOnly
+                      allowDeselect={false}
                       label="Trường đại học"
                       leftSection={<IconSchool size={16} />}
                       data={UNIVERSITY_OPTIONS}

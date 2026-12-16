@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { IconBuildingStore, IconIdBadge2, IconSend, IconShieldCheck } from '@tabler/icons-react';
+import {
+  IconArrowLeft,
+  IconBuildingStore,
+  IconIdBadge2,
+  IconSend,
+  IconShieldCheck,
+} from '@tabler/icons-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Avatar,
@@ -197,15 +203,26 @@ export function MessagesPage() {
 
   return (
     <Stack gap="md">
-      <Stack gap={2}>
-        <Title order={1} size="h2">
-          Nhắn tin Cộng đồng giữa Sinh viên (MH-05)
-        </Title>
-        <Text size="sm" c="dimmed">
-          Hỏi trực tiếp người đã từng làm việc về môi trường, lương thực nhận hoặc gửi nhanh thẻ hồ
-          sơ kết nối đi làm cùng.
-        </Text>
-      </Stack>
+      <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
+        <Stack gap={2}>
+          <Title order={1} size="h2">
+            Nhắn tin Cộng đồng giữa Sinh viên (MH-05)
+          </Title>
+          <Text size="sm" c="dimmed">
+            Hỏi trực tiếp người đã từng làm việc về môi trường, lương thực nhận hoặc gửi nhanh thẻ
+            hồ sơ kết nối đi làm cùng.
+          </Text>
+        </Stack>
+        <Button
+          component={Link}
+          to="/community"
+          variant="light"
+          color="brand"
+          leftSection={<IconArrowLeft size={16} />}
+        >
+          Quay lại Mạng xã hội
+        </Button>
+      </Group>
 
       <Grid gap="md">
         <Grid.Col span={{ base: 12, md: 4 }}>

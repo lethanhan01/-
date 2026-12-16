@@ -13,14 +13,9 @@ export interface StoredMockAccount extends MockAuthUser {
   password: string;
 }
 
-export const UNIVERSITY_OPTIONS = [
-  'ĐH Bách Khoa TP.HCM',
-  'ĐH Khoa học Tự nhiên (ĐHQG-HCM)',
-  'ĐH Kinh tế TP.HCM (UEH)',
-  'ĐH Công nghệ Thông tin (UIT)',
-  'ĐH Sư phạm Kỹ thuật TP.HCM',
-  'Khác',
-];
+export const DEFAULT_UNIVERSITY = 'ĐH Bách Khoa Hà Nội (HUST)';
+
+export const UNIVERSITY_OPTIONS = [DEFAULT_UNIVERSITY];
 
 export const MOCK_STUDENT_ACCOUNTS: StoredMockAccount[] = [
   {
