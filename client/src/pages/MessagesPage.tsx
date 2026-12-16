@@ -74,12 +74,12 @@ function ThreadListItem({
   thread,
   isActive,
   onSelect,
-}: {
+}: Readonly<{
   thread: ChatThread;
   isActive: boolean;
   onSelect: () => void;
-}) {
-  const lastMsg = thread.messages[thread.messages.length - 1];
+}>) {
+  const lastMsg = thread.messages.at(-1);
   const hasUnread = thread.unreadCount > 0;
   const timeLabel = formatMessageTime(lastMsg?.sentAt);
 
@@ -133,7 +133,7 @@ function ThreadListItem({
   );
 }
 
-function MessageBubble({ msg, showTime }: { msg: ChatMessage; showTime: boolean }) {
+function MessageBubble({ msg, showTime }: Readonly<{ msg: ChatMessage; showTime: boolean }>) {
   const isMe = msg.sender === 'me';
   const timeText = formatBubbleTime(msg.sentAt);
 
@@ -231,7 +231,7 @@ export function MessagesPage() {
       if (!q) {
         return true;
       }
-      const lastMsgText = t.messages[t.messages.length - 1]?.text ?? '';
+      const lastMsgText = t.messages.at(-1)?.text ?? '';
       return (
         t.peerName.toLowerCase().includes(q) ||
         t.peerRoleLabel.toLowerCase().includes(q) ||
