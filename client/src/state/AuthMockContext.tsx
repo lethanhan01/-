@@ -8,15 +8,20 @@ import {
   type RegisterPayload,
   type StoredMockAccount,
 } from '../data/authMockData';
+import { createSeedState } from '../data/seedData';
+import type { BusyScheduleMap } from '../domain/types';
 
 const AUTH_SESSION_STORAGE_KEY = 'parttime-student-auth-session-v1';
 const AUTH_ACCOUNTS_STORAGE_KEY = 'parttime-student-auth-accounts-v1';
+const AUTH_PENDING_STORAGE_KEY = 'parttime-student-auth-pending-v1';
 
 interface AuthMockContextValue {
   currentUser: MockAuthUser | null;
   isAuthenticated: boolean;
   login: (email: string, password: string, rememberMe?: boolean) => AuthActionResult;
   register: (payload: RegisterPayload) => AuthActionResult;
+  pendingScheduleUser: MockAuthUser | null;
+  completeScheduleSetup: (busySchedule: BusyScheduleMap) => void;
   logout: () => void;
 }
 
@@ -40,6 +45,7 @@ function readRegisteredAccounts(): StoredMockAccount[] {
     if (!raw) {
       return [];
     }
+
     const parsed = JSON.parse(raw) as StoredMockAccount[];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -47,10 +53,22 @@ function readRegisteredAccounts(): StoredMockAccount[] {
   }
 }
 
+function readPendingUser(): MockAuthUser | null {
+  try {
+    const raw = window.localStorage.getItem(AUTH_PENDING_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as MockAuthUser) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function AuthMockProvider({ children }: { children: ReactNode }) {
   const [currentUser, setCurrentUser] = useState<MockAuthUser | null>(() => readStoredUser());
   const [registeredAccounts, setRegisteredAccounts] = useState<StoredMockAccount[]>(() =>
     readRegisteredAccounts()
+  );
+  const [pendingScheduleUser, setPendingScheduleUser] = useState<MockAuthUser | null>(() =>
+    readPendingUser()
   );
 
   const persistSession = useCallback((user: MockAuthUser | null, rememberMe = true) => {
@@ -70,6 +88,18 @@ export function AuthMockProvider({ children }: { children: ReactNode }) {
     (email: string, password: string, rememberMe = true): AuthActionResult => {
       const result = mockLoginWithCredentials(email, password, registeredAccounts);
       if (result.ok && result.user) {
+        if (!result.user.scheduleSetupCompleted) {
+          setPendingScheduleUser(result.user);
+          try {
+            window.localStorage.setItem(AUTH_PENDING_STORAGE_KEY, JSON.stringify(result.user));
+          } catch {
+            // Bỏ qua lỗi storage trong môi trường sandbox/test
+          }
+          return {
+            ok: false,
+            message: 'Vui lòng hoàn tất lựa chọn lịch rảnh trước khi truy cập hệ thống.',
+          };
+        }
         persistSession(result.user, rememberMe);
         notifications.show({
           title: 'Đăng nhập thành công',
@@ -93,16 +123,75 @@ export function AuthMockProvider({ children }: { children: ReactNode }) {
         } catch {
           // Bỏ qua lỗi storage trong môi trường sandbox/test
         }
-        persistSession(result.user, true);
+        setPendingScheduleUser(result.user);
+        try {
+          window.localStorage.setItem(AUTH_PENDING_STORAGE_KEY, JSON.stringify(result.user));
+        } catch {
+          // Bỏ qua lỗi storage trong môi trường sandbox/test
+        }
         notifications.show({
           title: 'Tạo tài khoản thành công',
-          message: result.message ?? 'Tài khoản sinh viên đã sẵn sàng.',
-          color: 'success',
+          message: 'Tiếp theo, hãy chọn lịch rảnh để hoàn tất thiết lập.',
+          color: 'brand',
         });
       }
       return result;
     },
     [registeredAccounts, persistSession]
+  );
+
+  const completeScheduleSetup = useCallback(
+    (busySchedule: BusyScheduleMap) => {
+      if (!pendingScheduleUser) {
+        return;
+      }
+      const completedUser: MockAuthUser = {
+        ...pendingScheduleUser,
+        scheduleSetupCompleted: true,
+      };
+      const nextAccounts = registeredAccounts.map((account) =>
+        account.id === completedUser.id ? { ...account, scheduleSetupCompleted: true } : account
+      );
+      setRegisteredAccounts(nextAccounts);
+      try {
+        window.localStorage.setItem(AUTH_ACCOUNTS_STORAGE_KEY, JSON.stringify(nextAccounts));
+        window.localStorage.removeItem(AUTH_PENDING_STORAGE_KEY);
+
+        const seed = createSeedState();
+        const accountState = {
+          ...seed,
+          busySchedule,
+          profile: {
+            ...seed.profile,
+            id: completedUser.id,
+            fullName: completedUser.fullName,
+            university: completedUser.university,
+            major: completedUser.major,
+            yearLabel: completedUser.yearLabel,
+            phone: completedUser.phone,
+            email: completedUser.email,
+            verifiedStudent: completedUser.verifiedStudent,
+            skills: [],
+            bio: '',
+            reputationPoints: 0,
+          },
+        };
+        window.localStorage.setItem(
+          `svjob_state_v1:${encodeURIComponent(completedUser.id)}`,
+          JSON.stringify(accountState)
+        );
+      } catch {
+        // Bỏ qua lỗi storage trong môi trường sandbox/test
+      }
+      setPendingScheduleUser(null);
+      persistSession(completedUser, true);
+      notifications.show({
+        title: 'Đã lưu lịch rảnh',
+        message: 'Tài khoản đã sẵn sàng sử dụng.',
+        color: 'success',
+      });
+    },
+    [pendingScheduleUser, registeredAccounts, persistSession]
   );
 
   const logout = useCallback(() => {
@@ -120,9 +209,11 @@ export function AuthMockProvider({ children }: { children: ReactNode }) {
       isAuthenticated: Boolean(currentUser),
       login,
       register,
+      pendingScheduleUser,
+      completeScheduleSetup,
       logout,
     }),
-    [currentUser, login, register, logout]
+    [currentUser, login, register, pendingScheduleUser, completeScheduleSetup, logout]
   );
 
   return <AuthMockContext.Provider value={value}>{children}</AuthMockContext.Provider>;

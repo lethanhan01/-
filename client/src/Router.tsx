@@ -1,5 +1,9 @@
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom';
-import { RedirectAuthenticatedUser, RequireAuth } from './components/Auth/AuthRouteGuards';
+import {
+  RedirectAuthenticatedUser,
+  RequireAuth,
+  RequireScheduleSetup,
+} from './components/Auth/AuthRouteGuards';
 import { AppLayout } from './components/Layout/AppLayout';
 import { AuthPage } from './pages/AuthPage';
 import { CommunityFeedPage } from './pages/CommunityFeedPage';
@@ -8,8 +12,13 @@ import { JobDetailPage } from './pages/JobDetailPage';
 import { JobsMapPage } from './pages/JobsMapPage';
 import { MessagesPage } from './pages/MessagesPage';
 import { ProfileSchedulePage } from './pages/ProfileSchedulePage';
+import { ScheduleSetupPage } from './pages/ScheduleSetupPage';
 
 const router = createBrowserRouter([
+  {
+    element: <RequireScheduleSetup />,
+    children: [{ path: '/schedule/setup', element: <ScheduleSetupPage /> }],
+  },
   {
     element: <RedirectAuthenticatedUser />,
     children: [

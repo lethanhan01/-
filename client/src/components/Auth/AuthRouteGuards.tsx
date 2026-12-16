@@ -33,8 +33,16 @@ export function RequireAuth() {
 }
 
 export function RedirectAuthenticatedUser() {
-  const { isAuthenticated } = useAuthMock();
+  const { isAuthenticated, pendingScheduleUser } = useAuthMock();
   const location = useLocation();
 
+  if (pendingScheduleUser) {
+    return <Navigate to="/schedule/setup" replace />;
+  }
   return isAuthenticated ? <Navigate to={getReturnTo(location.state)} replace /> : <Outlet />;
+}
+
+export function RequireScheduleSetup() {
+  const { pendingScheduleUser } = useAuthMock();
+  return pendingScheduleUser ? <Outlet /> : <Navigate to="/login" replace />;
 }
