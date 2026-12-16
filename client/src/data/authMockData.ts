@@ -7,6 +7,7 @@ export interface MockAuthUser {
   major: string;
   yearLabel: string;
   verifiedStudent: boolean;
+  scheduleSetupCompleted: boolean;
 }
 
 export interface StoredMockAccount extends MockAuthUser {
@@ -28,6 +29,7 @@ export const MOCK_STUDENT_ACCOUNTS: StoredMockAccount[] = [
     major: 'Khoa học Máy tính',
     yearLabel: 'Năm 3',
     verifiedStudent: true,
+    scheduleSetupCompleted: true,
   },
   {
     id: 'student-2',
@@ -39,6 +41,7 @@ export const MOCK_STUDENT_ACCOUNTS: StoredMockAccount[] = [
     major: 'Quản trị Kinh doanh',
     yearLabel: 'Năm 2',
     verifiedStudent: true,
+    scheduleSetupCompleted: true,
   },
 ];
 
@@ -144,6 +147,7 @@ export function mockRegisterAccount(
     major: payload.major.trim() || 'Sinh viên đại học',
     yearLabel: 'Sinh viên mới',
     verifiedStudent: normalizedEmail.endsWith('.edu.vn'),
+    scheduleSetupCompleted: false,
   };
 
   return {

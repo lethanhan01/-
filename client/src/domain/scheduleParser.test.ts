@@ -6,8 +6,10 @@ describe('scheduleParser', () => {
     const parsed = parseCsvSchedule(csv);
 
     expect(parsed.subjects).toHaveLength(2);
-    expect(parsed.busyMap.mon).toEqual([7, 8, 9, 10]);
-    expect(parsed.busyMap.thu).toEqual([13, 14, 15]);
+    expect(parsed.busyMap.mon[0]).toBe(450);
+    expect(parsed.busyMap.mon.at(-1)).toBe(659);
+    expect(parsed.busyMap.thu[0]).toBe(780);
+    expect(parsed.busyMap.thu.at(-1)).toBe(959);
   });
 
   it('parses ICS VEVENT entries into weekly busy hours', () => {
@@ -24,6 +26,7 @@ describe('scheduleParser', () => {
 
     const parsed = parseIcsSchedule(ics);
     expect(parsed.subjects).toHaveLength(1);
-    expect(parsed.busyMap.wed).toEqual([13, 14, 15]);
+    expect(parsed.busyMap.wed[0]).toBe(780);
+    expect(parsed.busyMap.wed.at(-1)).toBe(959);
   });
 });

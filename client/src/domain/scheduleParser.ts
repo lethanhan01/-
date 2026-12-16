@@ -1,4 +1,4 @@
-import { BusyScheduleMap, HOUR_SLOTS, WEEKDAYS, Weekday } from './types';
+import { BusyScheduleMap, WEEKDAYS, Weekday } from './types';
 
 export interface ParsedSchedulePreview {
   source: 'ics' | 'csv' | 'ocr-simulated';
@@ -18,14 +18,12 @@ export function createEmptyBusyMap(): BusyScheduleMap {
   };
 }
 
-const VALID_SLOT_SET = new Set<number>(HOUR_SLOTS);
-
 function addBusyRange(map: BusyScheduleMap, day: Weekday, startHour: number, endHour: number) {
   const set = new Set(map[day]);
-  for (let h = Math.floor(startHour); h < Math.ceil(endHour); h += 1) {
-    if (VALID_SLOT_SET.has(h)) {
-      set.add(h);
-    }
+  const startMinute = Math.max(0, Math.round(startHour * 60));
+  const endMinute = Math.min(1440, Math.round(endHour * 60));
+  for (let minute = startMinute; minute < endMinute; minute += 1) {
+    set.add(minute);
   }
   map[day] = Array.from(set).sort((a, b) => a - b);
 }

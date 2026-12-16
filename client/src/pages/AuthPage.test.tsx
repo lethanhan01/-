@@ -3,11 +3,16 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Text } from '@mantine/core';
 import { ModalsProvider } from '@mantine/modals';
 import { Notifications } from '@mantine/notifications';
-import { RedirectAuthenticatedUser, RequireAuth } from '../components/Auth/AuthRouteGuards';
+import {
+  RedirectAuthenticatedUser,
+  RequireAuth,
+  RequireScheduleSetup,
+} from '../components/Auth/AuthRouteGuards';
 import { AppLayout } from '../components/Layout/AppLayout';
 import { useAppState, UserScopedAppStateProvider } from '../state/AppStateContext';
 import { AuthMockProvider } from '../state/AuthMockContext';
 import { AuthPage } from './AuthPage';
+import { ScheduleSetupPage } from './ScheduleSetupPage';
 
 function AccountProfileProbe() {
   const { state } = useAppState();
@@ -43,6 +48,9 @@ function renderAuthRoute(initialEntry = '/auth') {
                   </>
                 }
               />
+            </Route>
+            <Route element={<RequireScheduleSetup />}>
+              <Route path="/schedule/setup" element={<ScheduleSetupPage />} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -135,6 +143,23 @@ describe('AuthPage (Đăng nhập & Đăng ký)', () => {
     await user.type(screen.getByLabelText(/Nhập lại mật khẩu/i), '123456');
     await user.click(screen.getByLabelText(/Tôi cam kết đánh giá trung thực/i));
     await user.click(screen.getByRole('button', { name: /^Tạo tài khoản$/i }));
+
+    expect(
+      await screen.findByRole('heading', { name: /Thiết lập lịch rảnh/i })
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Thêm khung giờ bận/i }));
+    expect(screen.getByText('07:20 - 08:30')).toBeInTheDocument();
+
+    const startInput = screen.getByLabelText(/Giờ bắt đầu/i);
+    const endInput = screen.getByLabelText(/Giờ kết thúc/i);
+    await user.clear(startInput);
+    await user.type(startInput, '13:30');
+    await user.clear(endInput);
+    await user.type(endInput, '15:30');
+    await user.click(screen.getByRole('button', { name: /Thêm khung giờ bận/i }));
+    expect(screen.getByText('13:30 - 15:30')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Lưu lịch và truy cập/i }));
 
     expect(
       await screen.findByText('Lê Minh Tuấn | tuan@uit.edu.vn | ĐH Bách Khoa Hà Nội (HUST)')

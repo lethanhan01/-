@@ -10,7 +10,9 @@ export const WEEKDAYS: { key: Weekday; label: string; shortLabel: string }[] = [
   { key: 'sun', label: 'Chủ nhật', shortLabel: 'CN' },
 ];
 
-export const HOUR_SLOTS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21] as const;
+export const HOUR_SLOTS = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+] as const;
 
 export type BusyScheduleMap = Record<Weekday, number[]>;
 

@@ -21,6 +21,7 @@ import {
   Button,
   Card,
   Group,
+  Select,
   SimpleGrid,
   Stack,
   Table,
@@ -48,7 +49,6 @@ import {
   ApplicationRecord,
   BusyScheduleMap,
   CommunityPost,
-  HOUR_SLOTS,
   StudentProfile,
   WEEKDAYS,
   Weekday,
@@ -76,6 +76,10 @@ const WEEKDAY_NAME: Record<Weekday, string> = {
   sat: 'Thứ 7',
   sun: 'Chủ nhật',
 };
+
+function formatScheduleMinute(minute: number): string {
+  return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+}
 
 function ProfileTabPanel({
   profile,
@@ -209,15 +213,69 @@ function ProfileTabPanel({
 function ScheduleTabPanel({
   busySchedule,
   freeSummary,
-  onToggleSlot,
   onApplyBusySchedule,
 }: {
   busySchedule: BusyScheduleMap;
   freeSummary: ReturnType<typeof computeFreeSummary>;
-  onToggleSlot: (day: Weekday, hour: number) => void;
   onApplyBusySchedule: (nextMap: BusyScheduleMap) => void;
 }) {
   const [parsedPreview, setParsedPreview] = useState<ParsedSchedulePreview | null>(null);
+  const [rangeDay, setRangeDay] = useState<Weekday>('mon');
+  const [rangeStart, setRangeStart] = useState('07:20');
+  const [rangeEnd, setRangeEnd] = useState('08:30');
+
+  const parseTimeToMinute = (value: string) => {
+    const match = /^(\d{2}):(\d{2})$/.exec(value);
+    if (!match) {
+      return null;
+    }
+    const minute = Number(match[1]) * 60 + Number(match[2]);
+    return minute >= 0 && minute <= 1440 ? minute : null;
+  };
+
+  const getBusyRanges = (day: Weekday) => {
+    const busy = new Set(busySchedule[day] ?? []);
+    const ranges: { start: number; end: number }[] = [];
+    let start: number | null = null;
+    for (let minute = 0; minute <= 1440; minute += 1) {
+      if (minute < 1440 && busy.has(minute)) {
+        if (start === null) {
+          start = minute;
+        }
+      } else if (start !== null) {
+        ranges.push({ start, end: minute });
+        start = null;
+      }
+    }
+    return ranges;
+  };
+
+  const handleAddBusyRange = () => {
+    const start = parseTimeToMinute(rangeStart);
+    const end = parseTimeToMinute(rangeEnd);
+    if (start === null || end === null || end <= start) {
+      notifications.show({
+        title: 'Khung giờ không hợp lệ',
+        message: 'Giờ kết thúc phải sau giờ bắt đầu.',
+        color: 'danger',
+      });
+      return;
+    }
+    const next = { ...busySchedule, [rangeDay]: [...(busySchedule[rangeDay] ?? [])] };
+    const set = new Set(next[rangeDay]);
+    for (let minute = start; minute < end; minute += 1) {
+      set.add(minute);
+    }
+    next[rangeDay] = Array.from(set).sort((a, b) => a - b);
+    onApplyBusySchedule(next);
+  };
+
+  const handleRemoveBusyRange = (day: Weekday, start: number, end: number) => {
+    onApplyBusySchedule({
+      ...busySchedule,
+      [day]: (busySchedule[day] ?? []).filter((minute) => minute < start || minute >= end),
+    });
+  };
 
   const handleDropSchedule = async (files: File[]) => {
     const file = files[0];
@@ -381,59 +439,126 @@ function ScheduleTabPanel({
                 Lưới giờ bận & Tự động khoanh vùng giờ rảnh
               </Title>
               <Text size="xs" c="dimmed">
-                Bấm vào từng ô để chuyển đổi trạng thái Bận (đỏ) / Rảnh (xanh). Tổng rảnh:{' '}
+                Chọn khung giờ chính xác theo phút. Tổng rảnh:{' '}
                 <Text span fw={700} c="success" className="app-tabular">
                   {freeSummary.totalFreeHours} giờ/tuần
                 </Text>
               </Text>
             </Stack>
             <Group gap="xs">
-              <Badge color="success">Ô xanh: Giờ rảnh</Badge>
               <Badge color="danger">Ô đỏ: Bận học</Badge>
             </Group>
           </Group>
 
-          <Table.ScrollContainer minWidth={600}>
-            <Table withTableBorder withColumnBorders verticalSpacing={4} horizontalSpacing={6}>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Giờ</Table.Th>
-                  {WEEKDAYS.map((d) => (
-                    <Table.Th key={d.key} ta="center">
-                      {d.shortLabel}
-                    </Table.Th>
-                  ))}
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {HOUR_SLOTS.map((hour) => (
-                  <Table.Tr key={hour}>
-                    <Table.Td className="app-tabular">
-                      <Text size="xs" fw={600}>
-                        {String(hour).padStart(2, '0')}:00
-                      </Text>
-                    </Table.Td>
-                    {WEEKDAYS.map((day) => {
-                      const isBusy = (busySchedule[day.key] ?? []).includes(hour);
-                      return (
-                        <Table.Td key={day.key} p={2}>
-                          <UnstyledButton
-                            className={classes.scheduleCell}
-                            mod={{ busy: isBusy, free: !isBusy }}
-                            aria-pressed={isBusy}
-                            aria-label={`${day.label} ${hour}:00 - ${
-                              isBusy ? 'Đang bận' : 'Đang rảnh'
-                            }`}
-                            onClick={() => onToggleSlot(day.key, hour)}
-                          />
-                        </Table.Td>
-                      );
-                    })}
-                  </Table.Tr>
+          <Group align="end" wrap="wrap">
+            <Select
+              label="Ngày"
+              value={rangeDay}
+              onChange={(value) => setRangeDay((value as Weekday | null) ?? 'mon')}
+              data={WEEKDAYS.map((day) => ({ value: day.key, label: day.label }))}
+              w={160}
+            />
+            <TextInput
+              label="Từ"
+              type="time"
+              step={60}
+              value={rangeStart}
+              onChange={(event) => setRangeStart(event.currentTarget.value)}
+              w={140}
+            />
+            <TextInput
+              label="Đến"
+              type="time"
+              step={60}
+              value={rangeEnd}
+              onChange={(event) => setRangeEnd(event.currentTarget.value)}
+              w={140}
+            />
+            <Button size="sm" color="danger" onClick={handleAddBusyRange}>
+              Thêm giờ bận
+            </Button>
+          </Group>
+
+          <Table.ScrollContainer minWidth={700}>
+            <Box className={classes.scheduleViewport}>
+              <Box className={classes.timeHeader} />
+              {WEEKDAYS.map((day) => (
+                <Text key={day.key} className={classes.dayHeader} ta="center" size="sm" fw={700}>
+                  {day.label}
+                </Text>
+              ))}
+              <Box className={classes.timeLabels}>
+                {Array.from({ length: 25 }, (_, hour) => (
+                  <Text
+                    key={hour}
+                    className={classes.timeLabel}
+                    size="xs"
+                    c="dimmed"
+                    ta="right"
+                    top={`${(hour / 24) * 100}%`}
+                  >
+                    {String(hour).padStart(2, '0')}:00
+                  </Text>
                 ))}
-              </Table.Tbody>
-            </Table>
+              </Box>
+              <Box className={classes.dayGrid}>
+                {WEEKDAYS.map((day) => (
+                  <Box key={day.key} className={classes.dayLane}>
+                    {Array.from({ length: 25 }, (_, hour) => (
+                      <Box key={hour} className={classes.hourLine} top={`${(hour / 24) * 100}%`} />
+                    ))}
+                    {getBusyRanges(day.key).map((range) => (
+                      <Tooltip
+                        key={`${range.start}-${range.end}`}
+                        label={`${day.label}: ${formatScheduleMinute(range.start)} - ${formatScheduleMinute(range.end)} (giờ bận)`}
+                        withArrow
+                        multiline
+                      >
+                        <Box
+                          className={classes.busyBlock}
+                          top={`${(range.start / 1440) * 100}%`}
+                          h={`${((range.end - range.start) / 1440) * 100}%`}
+                          aria-label={`Giờ bận ${day.label} ${formatScheduleMinute(range.start)} đến ${formatScheduleMinute(range.end)}`}
+                        />
+                      </Tooltip>
+                    ))}
+                  </Box>
+                ))}
+              </Box>
+            </Box>
           </Table.ScrollContainer>
+
+          <Stack gap={4}>
+            <Text size="xs" fw={600}>
+              Khung giờ bận đã chọn - {WEEKDAY_NAME[rangeDay]}
+            </Text>
+            {getBusyRanges(rangeDay).length > 0 ? (
+              <Group gap="xs" wrap="wrap">
+                {getBusyRanges(rangeDay).map((range) => (
+                  <Badge
+                    key={`${range.start}-${range.end}`}
+                    color="danger"
+                    variant="outline"
+                    className="app-tabular"
+                    rightSection={
+                      <UnstyledButton
+                        aria-label={`Xóa khung giờ ${formatScheduleMinute(range.start)} đến ${formatScheduleMinute(range.end)} ngày ${WEEKDAY_NAME[rangeDay]}`}
+                        onClick={() => handleRemoveBusyRange(rangeDay, range.start, range.end)}
+                      >
+                        <IconX size={12} />
+                      </UnstyledButton>
+                    }
+                  >
+                    {formatScheduleMinute(range.start)} - {formatScheduleMinute(range.end)}
+                  </Badge>
+                ))}
+              </Group>
+            ) : (
+              <Text size="xs" c="dimmed">
+                Chưa có khung giờ bận trong ngày này
+              </Text>
+            )}
+          </Stack>
 
           <Stack gap={4}>
             <Text size="xs" fw={600}>
@@ -630,7 +755,6 @@ export function ProfileSchedulePage() {
           <ScheduleTabPanel
             busySchedule={state.busySchedule}
             freeSummary={freeSummary}
-            onToggleSlot={actions.toggleBusySlot}
             onApplyBusySchedule={actions.applyBusySchedule}
           />
         </Tabs.Panel>

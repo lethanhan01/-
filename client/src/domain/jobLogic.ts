@@ -4,7 +4,6 @@ import {
   CommunityPost,
   Company,
   CriteriaRatings,
-  HOUR_SLOTS,
   JobShift,
   JobStatus,
   RawJobListing,
@@ -95,9 +94,16 @@ export function computeJobScheduleMatch(
     const conflicts: string[] = [];
     for (const day of shift.days) {
       const busyHours = busyMap[day] ?? [];
-      for (let h = shift.startHour; h < shift.endHour; h += 1) {
-        if (busyHours.includes(h)) {
-          conflicts.push(`${WEEKDAY_LABEL_MAP[day]} ${String(h).padStart(2, '0')}:00`);
+      const startMinute = shift.startHour * 60;
+      const endMinute = shift.endHour * 60;
+      for (let minute = startMinute; minute < endMinute; minute += 1) {
+        if (busyHours.includes(minute)) {
+          const h = Math.floor(minute / 60);
+          const m = minute % 60;
+          conflicts.push(
+            `${WEEKDAY_LABEL_MAP[day]} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+          );
+          break;
         }
       }
     }
@@ -130,37 +136,35 @@ export function computeFreeSummary(busyMap: BusyScheduleMap): {
   const freeBlocksByDay: { dayLabel: string; ranges: string[] }[] = [];
 
   for (const day of WEEKDAYS) {
-    const busy = new Set(busyMap[day.key] ?? []);
-    totalBusyHours += busy.size;
+    const busy = new Set((busyMap[day.key] ?? []).filter((minute) => minute >= 0 && minute < 1440));
+    const freeMinutes = 1440 - busy.size;
+    totalBusyHours += (1440 - freeMinutes) / 60;
+
+    const formatMinute = (minute: number) =>
+      `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 
     const ranges: string[] = [];
     let rangeStart: number | null = null;
-
-    for (const h of HOUR_SLOTS) {
-      if (!busy.has(h)) {
+    for (let minute = 0; minute <= 1440; minute += 1) {
+      if (minute < 1440 && !busy.has(minute)) {
         if (rangeStart === null) {
-          rangeStart = h;
+          rangeStart = minute;
         }
       } else if (rangeStart !== null) {
-        if (h - rangeStart >= 3) {
-          ranges.push(`${String(rangeStart).padStart(2, '0')}h-${String(h).padStart(2, '0')}h`);
+        if (minute - rangeStart >= 180) {
+          ranges.push(`${formatMinute(rangeStart)}-${formatMinute(minute)}`);
         }
         rangeStart = null;
       }
     }
-    if (rangeStart !== null && HOUR_SLOTS[HOUR_SLOTS.length - 1] + 1 - rangeStart >= 3) {
-      ranges.push(`${String(rangeStart).padStart(2, '0')}h-22h`);
-    }
-
     if (ranges.length > 0) {
       freeBlocksByDay.push({ dayLabel: day.shortLabel, ranges });
     }
   }
 
-  const totalSlots = WEEKDAYS.length * HOUR_SLOTS.length;
   return {
-    totalBusyHours,
-    totalFreeHours: totalSlots - totalBusyHours,
+    totalBusyHours: Math.round(totalBusyHours * 100) / 100,
+    totalFreeHours: Math.round((168 - totalBusyHours) * 100) / 100,
     freeBlocksByDay,
   };
 }

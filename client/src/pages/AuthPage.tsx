@@ -9,7 +9,7 @@ import {
   IconUser,
   IconUserPlus,
 } from '@tabler/icons-react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Alert,
   Anchor,
@@ -53,6 +53,7 @@ interface RegisterFormValues {
 
 export function AuthPage({ defaultTab }: { defaultTab?: AuthTabMode }) {
   const location = useLocation();
+  const navigate = useNavigate();
   const { login, register } = useAuthMock();
 
   const resolvedInitialTab: AuthTabMode =
@@ -122,6 +123,10 @@ export function AuthPage({ defaultTab }: { defaultTab?: AuthTabMode }) {
     setAuthBannerError(null);
     const res = login(values.email, values.password, values.rememberMe);
     if (!res.ok) {
+      if (res.message?.includes('lịch rảnh')) {
+        void navigate('/schedule/setup', { replace: true });
+        return;
+      }
       if (res.fieldError && res.fieldError.field !== 'confirmPassword') {
         loginForm.setFieldError(res.fieldError.field, res.fieldError.message);
       }
@@ -145,6 +150,8 @@ export function AuthPage({ defaultTab }: { defaultTab?: AuthTabMode }) {
         registerForm.setFieldError(res.fieldError.field, res.fieldError.message);
       }
       setAuthBannerError(res.message ?? 'Đăng ký thất bại');
+    } else {
+      void navigate('/schedule/setup', { replace: true });
     }
   };
 
