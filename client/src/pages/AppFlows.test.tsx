@@ -141,6 +141,10 @@ describe('Student Part-Time App Flows', () => {
     renderAppRoute('/messages');
 
     expect(screen.getByText(/Nhắn tin Cộng đồng giữa Sinh viên \(MH-05\)/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Quay lại Mạng xã hội/i })).toHaveAttribute(
+      'href',
+      '/community'
+    );
 
     const firstThreadBtn = screen.getByRole('button', { name: /Trần Gia Bảo/i });
     const secondThreadBtn = screen.getByRole('button', { name: /Nguyễn Ngọc Linh/i });

@@ -65,6 +65,17 @@ describe('CommunityFeedPage (MH-04 & CS-02)', () => {
       within(dialog).getByRole('button', { name: /Giải thích tiêu chí Minh bạch lương/i })
     ).toBeInTheDocument();
 
+    const workedCheckbox = within(dialog).getByLabelText(/^Đã từng làm việc$/i);
+    const interviewedCheckbox = within(dialog).getByLabelText(
+      /^Chưa từng làm việc nhưng đã phỏng vấn$/i
+    );
+    expect(workedCheckbox).toBeChecked();
+    expect(interviewedCheckbox).not.toBeChecked();
+
+    await user.click(interviewedCheckbox);
+    expect(interviewedCheckbox).toBeChecked();
+    expect(workedCheckbox).not.toBeChecked();
+
     await user.type(within(dialog).getByLabelText(/^Tiêu đề/i), 'Review Highlands');
     await user.type(
       within(dialog).getByLabelText(/Nội dung đánh giá/i),
@@ -92,6 +103,7 @@ describe('CommunityFeedPage (MH-04 & CS-02)', () => {
 
     expect(await screen.findByText('Review Highlands')).toBeInTheDocument();
     expect(screen.getByText('3.8 / 5 sao')).toBeInTheDocument();
+    expect(screen.getByText('Đã phỏng vấn')).toBeInTheDocument();
 
     const commentInputs = screen.getAllByPlaceholderText(/Viết bình luận hoặc câu hỏi của bạn/i);
     await user.type(commentInputs[0], 'Cảm ơn bạn!');

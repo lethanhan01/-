@@ -142,6 +142,7 @@ export interface CommunityPost {
   authorUniversity: string;
   authorReputationPoints?: number;
   verifiedWorker: boolean;
+  interviewedOnly?: boolean;
   title: string;
   content: string;
   criteriaRatings?: CriteriaRatings;

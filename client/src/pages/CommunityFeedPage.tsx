@@ -105,6 +105,10 @@ function CommunityPostCard({
                   <Badge size="xs" color="success" leftSection={<IconShieldCheck size={11} />}>
                     Đã từng làm việc
                   </Badge>
+                ) : post.interviewedOnly ? (
+                  <Badge size="xs" color="neutral" leftSection={<IconShieldCheck size={11} />}>
+                    Đã phỏng vấn
+                  </Badge>
                 ) : null}
               </Group>
               <Text size="xs" c="dimmed">
