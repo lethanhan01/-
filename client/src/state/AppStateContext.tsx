@@ -647,7 +647,7 @@ export function AppStateProvider({
                   messages: [
                     ...t.messages,
                     {
-                      id: `msg-${Date.now()}`,
+                      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
                       sender: 'me',
                       text: trimmed || 'Mình gửi thẻ hồ sơ cá nhân để tiện trao đổi nhé!',
                       sentAt: new Date().toISOString(),
