@@ -1,4 +1,4 @@
-import { createContext, use, useCallback, useEffect, useMemo, useState } from 'react';
+import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { notifications } from '@mantine/notifications';
 import { ANCHOR_ZONES, createSeedState } from '../data/seedData';
 import {
@@ -319,6 +319,7 @@ export function AppStateProvider({
   user?: ReturnType<typeof useAuthMock>['currentUser'];
 }>) {
   const [state, setState] = useState<PersistedAppState>(() => loadInitialState(user));
+  const msgSeqRef = useRef(0);
   const storageKey = user ? getUserStorageKey(user.id) : STORAGE_KEY;
   const [lastRealtimeSyncAt, setLastRealtimeSyncAt] = useState<string>(() =>
     new Date().toISOString()
@@ -625,6 +626,8 @@ export function AppStateProvider({
       if (!trimmed && !opts.includeProfileCard) {
         return;
       }
+      msgSeqRef.current += 1;
+      const msgId = `msg-${Date.now()}-${msgSeqRef.current}`;
       setState((prev) => {
         const snapshot: ProfileCardSnapshot | undefined = opts.includeProfileCard
           ? {
@@ -647,7 +650,7 @@ export function AppStateProvider({
                   messages: [
                     ...t.messages,
                     {
-                      id: `msg-${Date.now()}`,
+                      id: msgId,
                       sender: 'me',
                       text: trimmed || 'Mình gửi thẻ hồ sơ cá nhân để tiện trao đổi nhé!',
                       sentAt: new Date().toISOString(),

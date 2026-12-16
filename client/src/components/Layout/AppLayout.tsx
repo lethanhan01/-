@@ -6,6 +6,7 @@ import {
   IconLayoutSidebarLeftExpand,
   IconLogout,
   IconMapPin,
+  IconMessageCircle,
   IconMoon,
   IconRefresh,
   IconShieldCheck,
@@ -45,7 +46,12 @@ const NAV_ITEMS = [
     to: '/community',
     icon: IconUsers,
   },
-  //{ label: 'Nhắn tin Cộng đồng', shortLabel: 'Nhắn tin', to: '/messages', icon: IconMessageCircle },
+  {
+    label: 'Nhắn tin',
+    shortLabel: 'Nhắn tin',
+    to: '/messages',
+    icon: IconMessageCircle,
+  },
   {
     label: 'Hồ sơ',
     shortLabel: 'Hồ sơ',

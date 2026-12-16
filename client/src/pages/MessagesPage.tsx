@@ -1,19 +1,20 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   IconArrowLeft,
   IconBuildingStore,
   IconIdBadge2,
+  IconSearch,
   IconSend,
   IconShieldCheck,
 } from '@tabler/icons-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  ActionIcon,
   Avatar,
   Badge,
+  Box,
   Button,
   Card,
-  Divider,
-  Grid,
   Group,
   Paper,
   ScrollArea,
@@ -22,77 +23,129 @@ import {
   Text,
   TextInput,
   Title,
+  Tooltip,
   UnstyledButton,
 } from '@mantine/core';
 import { ChatMessage, ChatThread } from '../domain/types';
 import { useAppState } from '../state/AppStateContext';
 import classes from './MessagesPage.module.css';
 
+function formatMessageTime(iso?: string): string {
+  if (!iso) {
+    return '';
+  }
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  const now = new Date();
+  const isSameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+
+  if (isSameDay) {
+    return date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const isYesterday =
+    date.getFullYear() === yesterday.getFullYear() &&
+    date.getMonth() === yesterday.getMonth() &&
+    date.getDate() === yesterday.getDate();
+
+  if (isYesterday) {
+    return 'Hôm qua';
+  }
+
+  return date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+}
+
+function formatBubbleTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  return date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+}
+
 function ThreadListItem({
   thread,
   isActive,
   onSelect,
-}: {
+}: Readonly<{
   thread: ChatThread;
   isActive: boolean;
   onSelect: () => void;
-}) {
-  const lastMsg = thread.messages[thread.messages.length - 1];
+}>) {
+  const lastMsg = thread.messages.at(-1);
+  const hasUnread = thread.unreadCount > 0;
+  const timeLabel = formatMessageTime(lastMsg?.sentAt);
+
   return (
     <UnstyledButton
       onClick={onSelect}
-      w="100%"
-      className={classes.threadButton}
+      className={classes.threadItem}
       mod={{ active: isActive }}
       aria-current={isActive ? 'true' : undefined}
     >
-      <Paper withBorder p="xs" radius="md" className={classes.threadCard}>
-        <Group justify="space-between" wrap="nowrap">
-          <Group gap="xs" wrap="nowrap">
-            <Avatar size="sm" radius="xl" color="brand">
-              {thread.peerName.slice(0, 1)}
-            </Avatar>
-            <Stack gap={0}>
-              <Text size="sm" fw={700} lineClamp={1}>
-                {thread.peerName}
+      <Group gap="sm" align="flex-start" wrap="nowrap">
+        <Avatar size="md" radius="xl" color="brand">
+          {thread.peerName.slice(0, 1)}
+        </Avatar>
+
+        <Stack gap={2} flex={1} miw={0}>
+          <Group justify="space-between" align="center" gap="xs" wrap="nowrap">
+            <Text size="sm" fw={700} lineClamp={1} flex={1}>
+              {thread.peerName}
+            </Text>
+            {timeLabel ? (
+              <Text size="xs" c="dimmed" className="app-tabular">
+                {timeLabel}
               </Text>
-              <Text size="xs" c="dimmed" lineClamp={1}>
-                {thread.peerRoleLabel}
-              </Text>
-            </Stack>
+            ) : null}
           </Group>
-          {thread.unreadCount > 0 ? (
-            <Badge size="xs" color="danger" variant="filled">
-              {thread.unreadCount}
-            </Badge>
-          ) : null}
-        </Group>
-        <Text size="xs" c="dimmed" lineClamp={1} mt={4}>
-          {lastMsg ? lastMsg.text : 'Bắt đầu cuộc trò chuyện mới...'}
-        </Text>
-      </Paper>
+
+          <Text size="xs" c="dimmed" lineClamp={1}>
+            {thread.peerRoleLabel}
+          </Text>
+
+          <Group justify="space-between" align="center" gap="xs" wrap="nowrap" mt={2}>
+            <Text
+              size="xs"
+              fw={hasUnread ? 600 : 400}
+              c={hasUnread ? undefined : 'dimmed'}
+              lineClamp={1}
+              flex={1}
+            >
+              {lastMsg ? lastMsg.text : 'Bắt đầu cuộc trò chuyện mới...'}
+            </Text>
+            {hasUnread ? (
+              <Badge size="xs" color="brand" variant="filled" circle>
+                {thread.unreadCount}
+              </Badge>
+            ) : null}
+          </Group>
+        </Stack>
+      </Group>
     </UnstyledButton>
   );
 }
 
-function MessageBubble({ msg }: { msg: ChatMessage }) {
+function MessageBubble({ msg, showTime }: Readonly<{ msg: ChatMessage; showTime: boolean }>) {
   const isMe = msg.sender === 'me';
+  const timeText = formatBubbleTime(msg.sentAt);
+
   return (
-    <Group justify={isMe ? 'flex-end' : 'flex-start'}>
-      <Paper
-        withBorder={!isMe}
-        maw={{ base: '88%', sm: '75%' }}
-        p="sm"
-        radius="md"
-        className={classes.bubble}
-        mod={{ me: isMe }}
-      >
+    <Stack gap={4} align={isMe ? 'flex-end' : 'flex-start'}>
+      <Box maw={{ base: '85%', sm: '72%' }} className={classes.bubble} mod={{ me: isMe }}>
         <Stack gap="xs">
           {msg.text.trim() ? <Text size="sm">{msg.text}</Text> : null}
           {msg.profileCard ? (
-            <Card p="xs" className={classes.profileCard}>
+            <Card p="xs" radius="md" className={classes.profileCard}>
               <Stack gap={4}>
-                <Group justify="space-between">
+                <Group justify="space-between" gap="xs">
                   <Text size="xs" fw={700}>
                     Thẻ hồ sơ: {msg.profileCard.fullName}
                   </Text>
@@ -114,8 +167,13 @@ function MessageBubble({ msg }: { msg: ChatMessage }) {
             </Card>
           ) : null}
         </Stack>
-      </Paper>
-    </Group>
+      </Box>
+      {showTime && timeText ? (
+        <Text size="xs" c="dimmed" className="app-tabular" px={4}>
+          {timeText}
+        </Text>
+      ) : null}
+    </Stack>
   );
 }
 
@@ -125,14 +183,22 @@ export function MessagesPage() {
   const { state, derived, actions } = useAppState();
 
   const [filterMode, setFilterMode] = useState<'all' | 'unread' | 'reviewers'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedThreadId, setSelectedThreadId] = useState<string>(
     requestedThreadId || state.threads[0]?.id || ''
   );
+  const [mobileShowChat, setMobileShowChat] = useState<boolean>(Boolean(requestedThreadId));
   const [draft, setDraft] = useState('');
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const lastProfileCardSentAtRef = useRef(0);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const prevThreadIdRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (requestedThreadId) {
       setSelectedThreadId(requestedThreadId);
+      setMobileShowChat(true);
     }
   }, [requestedThreadId]);
 
@@ -154,25 +220,53 @@ export function MessagesPage() {
   }, [derived.canonicalJobs]);
 
   const visibleThreads = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return state.threads.filter((t) => {
-      if (filterMode === 'unread') {
-        return t.unreadCount > 0;
+      if (filterMode === 'unread' && t.unreadCount <= 0) {
+        return false;
       }
-      if (filterMode === 'reviewers') {
-        return t.peerHasReviewed;
+      if (filterMode === 'reviewers' && !t.peerHasReviewed) {
+        return false;
       }
-      return true;
+      if (!q) {
+        return true;
+      }
+      const lastMsgText = t.messages.at(-1)?.text ?? '';
+      return (
+        t.peerName.toLowerCase().includes(q) ||
+        t.peerRoleLabel.toLowerCase().includes(q) ||
+        lastMsgText.toLowerCase().includes(q)
+      );
     });
-  }, [state.threads, filterMode]);
+  }, [state.threads, filterMode, searchQuery]);
 
   const activeThread =
     state.threads.find((t) => t.id === selectedThreadId) ?? visibleThreads[0] ?? null;
+  const activeThreadId = activeThread?.id;
+  const activeMessagesCount = activeThread?.messages.length ?? 0;
 
   useEffect(() => {
     if (activeThread && activeThread.unreadCount > 0) {
       actions.markThreadRead(activeThread.id);
     }
   }, [activeThread?.id, activeThread?.unreadCount, actions]);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    const threadChanged = prevThreadIdRef.current !== activeThreadId;
+    prevThreadIdRef.current = activeThreadId;
+    if (!viewport) {
+      return;
+    }
+    if (typeof viewport.scrollTo === 'function') {
+      viewport.scrollTo({
+        top: viewport.scrollHeight,
+        behavior: threadChanged ? 'auto' : 'smooth',
+      });
+    } else {
+      viewport.scrollTop = viewport.scrollHeight;
+    }
+  }, [activeThreadId, activeMessagesCount]);
 
   const contextCompany = activeThread?.contextCompanyId
     ? companyMap.get(activeThread.contextCompanyId)
@@ -184,6 +278,7 @@ export function MessagesPage() {
 
   const handleSelectThread = (threadId: string) => {
     setSelectedThreadId(threadId);
+    setMobileShowChat(true);
     setSearchParams({ threadId }, { replace: true });
   };
 
@@ -191,199 +286,256 @@ export function MessagesPage() {
     if (!activeThread) {
       return;
     }
-    if (!draft.trim() && !includeProfileCard) {
+    const textToSend = draftRef.current;
+    if (!textToSend.trim() && !includeProfileCard) {
       return;
     }
+    if (includeProfileCard && !textToSend.trim()) {
+      const now = Date.now();
+      if (now - lastProfileCardSentAtRef.current < 300) {
+        return;
+      }
+      lastProfileCardSentAtRef.current = now;
+    }
+    draftRef.current = '';
+    setDraft('');
     actions.sendChatMessage(activeThread.id, {
-      text: draft,
+      text: textToSend,
       includeProfileCard,
     });
-    setDraft('');
   };
 
   return (
-    <Stack gap="md">
-      <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
-        <Stack gap={2}>
-          <Title order={1} size="h2">
-            Nhắn tin Cộng đồng giữa Sinh viên (MH-05)
-          </Title>
-          <Text size="sm" c="dimmed">
-            Hỏi trực tiếp người đã từng làm việc về môi trường, lương thực nhận hoặc gửi nhanh thẻ
-            hồ sơ kết nối đi làm cùng.
-          </Text>
+    <Paper withBorder radius="lg" className={classes.splitShell}>
+      {/* Left Column: Conversation List */}
+      <Box
+        component="aside"
+        className={classes.sidebarColumn}
+        mod={{ 'mobile-hidden': mobileShowChat }}
+      >
+        <Stack gap="sm" className={classes.sidebarHeader}>
+          <Group justify="space-between" align="center" gap="xs">
+            <Group gap="xs" align="center">
+              <Tooltip label="Quay lại Mạng xã hội">
+                <ActionIcon
+                  component={Link}
+                  to="/community"
+                  variant="subtle"
+                  color="neutral"
+                  size="md"
+                  radius="xl"
+                  aria-label="Quay lại Mạng xã hội"
+                >
+                  <IconArrowLeft size={18} />
+                </ActionIcon>
+              </Tooltip>
+              <Title order={1} size="h5">
+                Tin nhắn
+              </Title>
+            </Group>
+          </Group>
+
+          <TextInput
+            placeholder="Tìm cuộc trò chuyện..."
+            leftSection={<IconSearch size={16} />}
+            radius="lg"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.currentTarget.value)}
+            classNames={{ input: classes.searchInput }}
+          />
+
+          <SegmentedControl
+            size="xs"
+            fullWidth
+            value={filterMode}
+            onChange={(v) => setFilterMode(v as 'all' | 'unread' | 'reviewers')}
+            data={[
+              { value: 'all', label: 'Tất cả' },
+              { value: 'unread', label: 'Chưa đọc' },
+              { value: 'reviewers', label: 'Đã đánh giá' },
+            ]}
+          />
         </Stack>
-        <Button
-          component={Link}
-          to="/community"
-          variant="light"
-          color="brand"
-          leftSection={<IconArrowLeft size={16} />}
-        >
-          Quay lại Mạng xã hội
-        </Button>
-      </Group>
 
-      <Grid gap="md">
-        <Grid.Col span={{ base: 12, md: 4 }}>
-          <Card p="sm">
-            <Stack gap="sm">
-              <SegmentedControl
-                size="xs"
-                fullWidth
-                value={filterMode}
-                onChange={(v) => setFilterMode(v as 'all' | 'unread' | 'reviewers')}
-                data={[
-                  { value: 'all', label: 'Tất cả' },
-                  { value: 'unread', label: 'Chưa đọc' },
-                  { value: 'reviewers', label: 'Đã đánh giá' },
-                ]}
-              />
+        <ScrollArea className={classes.threadListScroll} offsetScrollbars>
+          <Stack gap={4} p="xs">
+            {visibleThreads.length === 0 ? (
+              <Text size="xs" c="dimmed" ta="center" py="xl">
+                Không có hội thoại nào khớp bộ lọc.
+              </Text>
+            ) : (
+              visibleThreads.map((thread) => (
+                <ThreadListItem
+                  key={thread.id}
+                  thread={thread}
+                  isActive={activeThread?.id === thread.id}
+                  onSelect={() => handleSelectThread(thread.id)}
+                />
+              ))
+            )}
+          </Stack>
+        </ScrollArea>
+      </Box>
 
-              <Stack gap="xs">
-                {visibleThreads.length === 0 ? (
-                  <Text size="xs" c="dimmed" ta="center" py="md">
-                    Không có hội thoại nào khớp bộ lọc.
+      {/* Right Column: Active Chat Detail */}
+      <Box
+        component="section"
+        aria-label="Chi tiết cuộc trò chuyện"
+        className={classes.chatColumn}
+        mod={{ 'mobile-hidden': !mobileShowChat }}
+      >
+        {activeThread ? (
+          <>
+            {/* Fixed Chat Header */}
+            <Group
+              justify="space-between"
+              align="center"
+              wrap="nowrap"
+              className={classes.chatHeader}
+            >
+              <Group gap="sm" wrap="nowrap" miw={0} flex={1}>
+                <ActionIcon
+                  variant="subtle"
+                  color="neutral"
+                  size="md"
+                  radius="xl"
+                  hiddenFrom="sm"
+                  aria-label="Quay lại danh sách hội thoại"
+                  onClick={() => setMobileShowChat(false)}
+                >
+                  <IconArrowLeft size={18} />
+                </ActionIcon>
+
+                <Avatar color="brand" radius="xl" size="md">
+                  {activeThread.peerName.slice(0, 1)}
+                </Avatar>
+
+                <Stack gap={2} miw={0} flex={1}>
+                  <Group gap="xs" wrap="nowrap">
+                    <Text fw={700} size="sm" lineClamp={1}>
+                      {activeThread.peerName}
+                    </Text>
+                    {activeThread.peerHasReviewed ? (
+                      <Badge size="xs" color="success" leftSection={<IconShieldCheck size={11} />}>
+                        Đã đánh giá
+                      </Badge>
+                    ) : null}
+                  </Group>
+                  <Text size="xs" c="dimmed" lineClamp={1}>
+                    {activeThread.peerRoleLabel}
+                  </Text>
+                </Stack>
+              </Group>
+            </Group>
+
+            {/* Compact Context Banner */}
+            {contextCompany || contextPost ? (
+              <Box className={classes.contextBanner}>
+                <Group justify="space-between" align="center" wrap="nowrap" gap="sm">
+                  <Stack gap={2} miw={0} flex={1}>
+                    {contextPost ? (
+                      <Text size="xs" fw={600} lineClamp={1}>
+                        {contextPost.title}
+                      </Text>
+                    ) : null}
+                    {contextCompany ? (
+                      <Text size="xs" c="dimmed" lineClamp={1}>
+                        {contextCompany.name} • {contextCompany.trustScore.toFixed(1)} ★
+                      </Text>
+                    ) : null}
+                  </Stack>
+                  {contextCompany ? (
+                    <Button
+                      component={Link}
+                      to={contextJobId ? `/jobs/${contextJobId}` : '/'}
+                      size="xs"
+                      variant="default"
+                      leftSection={<IconBuildingStore size={14} />}
+                    >
+                      Xem công ty
+                    </Button>
+                  ) : null}
+                </Group>
+              </Box>
+            ) : null}
+
+            {/* Scrollable Message Feed */}
+            <ScrollArea
+              className={classes.messagesScroll}
+              viewportRef={viewportRef}
+              offsetScrollbars
+            >
+              <Stack gap="sm" p="md">
+                {activeThread.messages.length === 0 ? (
+                  <Text size="xs" c="dimmed" ta="center" py="xl">
+                    Hãy gửi lời chào hoặc đính kèm thẻ hồ sơ để hỏi kinh nghiệm làm việc tại cơ sở
+                    này.
                   </Text>
                 ) : (
-                  visibleThreads.map((thread) => (
-                    <ThreadListItem
-                      key={thread.id}
-                      thread={thread}
-                      isActive={activeThread?.id === thread.id}
-                      onSelect={() => handleSelectThread(thread.id)}
-                    />
-                  ))
+                  activeThread.messages.map((msg, index) => {
+                    const nextMsg = activeThread.messages[index + 1];
+                    const showTime = !nextMsg || nextMsg.sender !== msg.sender;
+                    return <MessageBubble key={msg.id} msg={msg} showTime={showTime} />;
+                  })
                 )}
               </Stack>
+            </ScrollArea>
+
+            {/* Fixed Chat Input Footer */}
+            <Stack gap="xs" className={classes.chatFooter}>
+              <Group justify="flex-start">
+                <Button
+                  size="xs"
+                  variant="light"
+                  color="success"
+                  radius="xl"
+                  leftSection={<IconIdBadge2 size={14} />}
+                  onClick={() => handleSend(true)}
+                >
+                  Gửi thẻ hồ sơ
+                </Button>
+              </Group>
+
+              <Group gap="xs" wrap="nowrap">
+                <TextInput
+                  flex={1}
+                  radius="xl"
+                  placeholder="Nhập tin nhắn..."
+                  value={draft}
+                  onChange={(e) => {
+                    const value = e.currentTarget.value;
+                    draftRef.current = value;
+                    setDraft(value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.repeat) {
+                      e.preventDefault();
+                      handleSend(false);
+                    }
+                  }}
+                  classNames={{ input: classes.messageInput }}
+                />
+                <ActionIcon
+                  variant="filled"
+                  color="brand"
+                  size="lg"
+                  radius="xl"
+                  aria-label="Gửi tin nhắn"
+                  onClick={() => handleSend(false)}
+                >
+                  <IconSend size={16} />
+                </ActionIcon>
+              </Group>
             </Stack>
-          </Card>
-        </Grid.Col>
-
-        <Grid.Col span={{ base: 12, md: 8 }}>
-          {activeThread ? (
-            <Card p="md">
-              <Stack gap="sm">
-                <Group justify="space-between" wrap="wrap">
-                  <Group gap="xs">
-                    <Avatar color="brand" radius="xl">
-                      {activeThread.peerName.slice(0, 1)}
-                    </Avatar>
-                    <Stack gap={0}>
-                      <Group gap="xs">
-                        <Text fw={700}>{activeThread.peerName}</Text>
-                        {activeThread.peerHasReviewed ? (
-                          <Badge
-                            size="xs"
-                            color="success"
-                            leftSection={<IconShieldCheck size={11} />}
-                          >
-                            Người đã đánh giá
-                          </Badge>
-                        ) : null}
-                      </Group>
-                      <Text size="xs" c="dimmed">
-                        {activeThread.peerRoleLabel}
-                      </Text>
-                    </Stack>
-                  </Group>
-                </Group>
-
-                {contextCompany || contextPost ? (
-                  <Card p="xs" bg="var(--app-bg-subtle)">
-                    <Group justify="space-between" wrap="wrap" gap="xs">
-                      <Stack gap={2} flex={1}>
-                        <Text size="xs" fw={700} c="brand">
-                          Ngữ cảnh đang thảo luận
-                        </Text>
-                        {contextPost ? (
-                          <Text size="xs" lineClamp={1}>
-                            Bài viết: {contextPost.title}
-                          </Text>
-                        ) : null}
-                        {contextCompany ? (
-                          <Text size="xs" c="dimmed">
-                            Cơ sở: {contextCompany.name} • {contextCompany.trustScore.toFixed(1)} ★
-                          </Text>
-                        ) : null}
-                      </Stack>
-                      {contextCompany ? (
-                        <Button
-                          component={Link}
-                          to={contextJobId ? `/jobs/${contextJobId}` : '/'}
-                          size="xs"
-                          variant="light"
-                          leftSection={<IconBuildingStore size={14} />}
-                        >
-                          Xem công ty (MH-03)
-                        </Button>
-                      ) : null}
-                    </Group>
-                  </Card>
-                ) : null}
-
-                <Divider />
-
-                <ScrollArea h={320} offsetScrollbars>
-                  <Stack gap="sm" pr="xs">
-                    {activeThread.messages.length === 0 ? (
-                      <Text size="xs" c="dimmed" ta="center" py="xl">
-                        Hãy gửi lời chào hoặc đính kèm thẻ hồ sơ cá nhân để hỏi kinh nghiệm đi làm
-                        tại cơ sở này.
-                      </Text>
-                    ) : (
-                      activeThread.messages.map((msg) => <MessageBubble key={msg.id} msg={msg} />)
-                    )}
-                  </Stack>
-                </ScrollArea>
-
-                <Divider />
-
-                <Stack gap="xs">
-                  <Group justify="space-between" wrap="wrap">
-                    <Button
-                      size="xs"
-                      variant="light"
-                      color="success"
-                      leftSection={<IconIdBadge2 size={15} />}
-                      onClick={() => handleSend(true)}
-                    >
-                      Gửi nhanh thẻ hồ sơ cá nhân (MH-02)
-                    </Button>
-                    <Text size="xs" c="dimmed">
-                      Đính kèm tự động tên, trường học & kỹ năng
-                    </Text>
-                  </Group>
-
-                  <Group gap="xs" wrap="nowrap">
-                    <TextInput
-                      flex={1}
-                      placeholder="Nhập tin nhắn trao đổi kinh nghiệm..."
-                      value={draft}
-                      onChange={(e) => setDraft(e.currentTarget.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleSend(false);
-                        }
-                      }}
-                    />
-                    <Button leftSection={<IconSend size={15} />} onClick={() => handleSend(false)}>
-                      Gửi
-                    </Button>
-                  </Group>
-                </Stack>
-              </Stack>
-            </Card>
-          ) : (
-            <Card p="xl">
-              <Text size="sm" c="dimmed" ta="center">
-                Chọn một cuộc trò chuyện bên trái để xem nội dung.
-              </Text>
-            </Card>
-          )}
-        </Grid.Col>
-      </Grid>
-    </Stack>
+          </>
+        ) : (
+          <Stack align="center" justify="center" h="100%" p="xl">
+            <Text size="sm" c="dimmed" ta="center">
+              Chọn một cuộc trò chuyện bên trái để bắt đầu trao đổi.
+            </Text>
+          </Stack>
+        )}
+      </Box>
+    </Paper>
   );
 }

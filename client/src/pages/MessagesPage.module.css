@@ -1,37 +1,139 @@
-.threadButton {
-  display: block;
-  text-align: left;
-  border-radius: var(--mantine-radius-md);
+.splitShell {
+  display: flex;
+  height: calc(100dvh - rem(62px) - var(--mantine-spacing-md) - var(--mantine-spacing-xl));
+  min-height: rem(460px);
+  overflow: hidden;
+  background-color: var(--mantine-color-body);
 
-  &:focus-visible {
-    outline: rem(2px) solid var(--mantine-primary-color-filled);
-    outline-offset: rem(2px);
+  @media (max-width: $mantine-breakpoint-sm) {
+    height: calc(
+      100dvh - rem(62px) - var(--mantine-spacing-md) - var(--app-bottom-nav-h) -
+        var(--mantine-spacing-lg)
+    );
   }
 }
 
-.threadCard {
+.sidebarColumn {
+  display: flex;
+  flex-direction: column;
+  width: rem(360px);
+  min-width: rem(320px);
+  height: 100%;
+  border-right: 1px solid var(--mantine-color-default-border);
+  background-color: var(--mantine-color-body);
+
+  @media (max-width: $mantine-breakpoint-sm) {
+    width: 100%;
+    min-width: 0;
+    border-right: 0;
+
+    &[data-mobile-hidden] {
+      display: none;
+    }
+  }
+}
+
+.sidebarHeader {
+  flex-shrink: 0;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.searchInput {
   background-color: var(--app-bg-subtle);
-  transition: border-color 150ms ease, background-color 150ms ease;
+  border-color: var(--mantine-color-default-border);
+}
+
+.threadListScroll {
+  flex: 1;
+  min-height: 0;
+}
+
+.threadItem {
+  display: block;
+  width: 100%;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  text-align: left;
+  border-radius: var(--mantine-radius-lg);
+  transition: background-color 150ms ease;
 
   @mixin hover {
     background-color: var(--mantine-color-default-hover);
   }
 
-  .threadButton[data-active] & {
+  &:focus-visible {
+    outline: rem(2px) solid var(--mantine-primary-color-filled);
+    outline-offset: rem(-2px);
+  }
+
+  &[data-active] {
     background-color: var(--mantine-primary-color-light);
-    border-color: var(--mantine-primary-color-filled);
   }
 }
 
-.bubble {
+.chatColumn {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  background-color: var(--mantine-color-body);
+
+  @media (max-width: $mantine-breakpoint-sm) {
+    &[data-mobile-hidden] {
+      display: none;
+    }
+  }
+}
+
+.chatHeader {
+  flex-shrink: 0;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.contextBanner {
+  flex-shrink: 0;
+  margin: var(--mantine-spacing-xs) var(--mantine-spacing-md) 0;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
   background-color: var(--app-bg-subtle);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-lg);
+}
+
+.messagesScroll {
+  flex: 1;
+  min-height: 0;
+}
+
+.bubble {
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  background-color: var(--app-bg-subtle);
+  color: var(--mantine-color-text);
+  border-radius: rem(16px);
+  border-bottom-left-radius: rem(4px);
 
   &[data-me] {
     background-color: var(--mantine-primary-color-filled);
     color: var(--mantine-primary-color-contrast);
+    border-bottom-left-radius: rem(16px);
+    border-bottom-right-radius: rem(4px);
   }
 }
 
 .profileCard {
   color: var(--mantine-color-text);
+  background-color: var(--mantine-color-body);
+}
+
+.chatFooter {
+  flex-shrink: 0;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  border-top: 1px solid var(--mantine-color-default-border);
+  background-color: var(--mantine-color-body);
+}
+
+.messageInput {
+  background-color: var(--app-bg-subtle);
+  border-color: var(--mantine-color-default-border);
 }

@@ -136,15 +136,16 @@ describe('Student Part-Time App Flows', () => {
     ).toBeInTheDocument();
   }, 15000);
 
-  it('switches threads with aria-current and sends message + profile card on MH-05', async () => {
+  it('switches threads with aria-current and sends message + profile card on messages page', async () => {
     const user = userEvent.setup();
     renderAppRoute('/messages');
 
-    expect(screen.getByText(/Nhắn tin Cộng đồng giữa Sinh viên \(MH-05\)/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Tin nhắn$/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Quay lại Mạng xã hội/i })).toHaveAttribute(
       'href',
       '/community'
     );
+    expect(screen.getByRole('link', { name: /Xem công ty/i })).toBeInTheDocument();
 
     const firstThreadBtn = screen.getByRole('button', { name: /Trần Gia Bảo/i });
     const secondThreadBtn = screen.getByRole('button', { name: /Nguyễn Ngọc Linh/i });
@@ -157,18 +158,25 @@ describe('Student Part-Time App Flows', () => {
     expect(firstThreadBtn).not.toHaveAttribute('aria-current', 'true');
 
     await user.type(
-      screen.getByPlaceholderText(/Nhập tin nhắn trao đổi kinh nghiệm/i),
+      screen.getByPlaceholderText(/Nhập tin nhắn\.\.\./i),
       'Ca tối có được hỗ trợ gửi xe không bạn?'
     );
-    await user.click(screen.getByRole('button', { name: /^Gửi$/i }));
-    expect(
-      (await screen.findAllByText('Ca tối có được hỗ trợ gửi xe không bạn?')).length
-    ).toBeGreaterThanOrEqual(2);
+    await user.click(screen.getByRole('button', { name: /Gửi tin nhắn/i }));
+    expect((await screen.findAllByText('Ca tối có được hỗ trợ gửi xe không bạn?')).length).toBe(2);
 
-    await user.click(screen.getByRole('button', { name: /Gửi nhanh thẻ hồ sơ cá nhân/i }));
+    const input = screen.getByPlaceholderText(/Nhập tin nhắn\.\.\./i);
+    await user.type(input, 'Mình gửi lại câu hỏi một lần nữa nhé');
+    await user.dblClick(screen.getByRole('button', { name: /Gửi tin nhắn/i }));
+    expect(screen.getAllByText('Mình gửi lại câu hỏi một lần nữa nhé').length).toBe(2);
+
+    await user.click(screen.getByRole('button', { name: /^Gửi thẻ hồ sơ$/i }));
     expect(
       (await screen.findAllByText(/Thẻ hồ sơ: Nguyễn Minh Anh/i)).length
     ).toBeGreaterThanOrEqual(1);
+
+    await user.type(screen.getByPlaceholderText(/Tìm cuộc trò chuyện\.\.\./i), 'Gia Bảo');
+    expect(screen.getByRole('button', { name: /Trần Gia Bảo/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Nguyễn Ngọc Linh/i })).not.toBeInTheDocument();
   });
 
   it('renders company star rating stats on /jobs/job-coop-1 and updates after submitting a required-star review', async () => {
