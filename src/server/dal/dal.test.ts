@@ -62,6 +62,7 @@ import {
   computeUnreadCount,
   getThreadMessagesForUser,
   getThreadsForUser,
+  getUnreadMessagesCount,
 } from './messages';
 import { getAnchorZones, getBusyScheduleByUserId, getUserActivityHistory } from './profile';
 
@@ -1061,5 +1062,53 @@ describe('DAL applications & profile guards', () => {
       myPosts: [],
     });
     expect(mockGetDb).not.toHaveBeenCalled();
+  });
+
+  it('requireOnboardedUser throws UnauthorizedError or redirects to /login when unauthenticated', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
+
+    await expect(requireOnboardedUser({ mode: 'throw' })).rejects.toBeInstanceOf(UnauthorizedError);
+    await expect(requireOnboardedUser({ mode: 'redirect' })).rejects.toThrow(
+      'NEXT_REDIRECT:/login'
+    );
+    expect(mockGetDb).not.toHaveBeenCalled();
+  });
+
+  it('getUnreadMessagesCount skips DB on invalid UUID and executes a single aggregate query for valid UUIDs', async () => {
+    await expect(getUnreadMessagesCount('not-a-uuid')).resolves.toBe(0);
+    expect(mockGetDb).not.toHaveBeenCalled();
+
+    const fromMock = vi.fn(() => makeSelectChain([{ count: 4 }]));
+    const selectMock = vi.fn(() => ({ from: fromMock }));
+    mockGetDb.mockReturnValue({ select: selectMock });
+
+    const unread = await getUnreadMessagesCount(USER_A);
+
+    expect(unread).toBe(4);
+    expect(selectMock).toHaveBeenCalledTimes(1);
+    expect(fromMock).toHaveBeenCalledWith(chatMessages);
+  });
+
+  it('getFilteredJobsForUser skips querying profiles when filter.zoneId is already provided', async () => {
+    const queriedTables: unknown[] = [];
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          queriedTables.push(table);
+          if (table === anchorZones) {
+            return makeSelectChain(ANCHOR_ZONES);
+          }
+          return makeSelectChain([]);
+        }),
+      })),
+    });
+
+    const result = await getFilteredJobsForUser(USER_A, {
+      radiusKm: 10,
+      zoneId: 'zone-bach-khoa-hn',
+    });
+
+    expect(result.anchorZone.id).toBe('zone-bach-khoa-hn');
+    expect(queriedTables).not.toContain(profiles);
   });
 });

@@ -19,7 +19,20 @@ interface GlobalErrorProps {
   reset: () => void;
 }
 
+const DB_TIMEOUT_OR_QUERY_RE =
+  /failed query|statement timeout|postgres|econnrefused|etimedout|connection terminated|57014/i;
+
+function resolveFriendlyErrorMessage(error: Error & { digest?: string }): string {
+  const raw = error?.message ?? '';
+  if (DB_TIMEOUT_OR_QUERY_RE.test(raw)) {
+    return 'Hệ thống đang bận hoặc kết nối cơ sở dữ liệu bị gián đoạn. Vui lòng thử lại sau giây lát.';
+  }
+  return 'Hệ thống gặp lỗi khi tải trang. Vui lòng thử lại sau giây lát.';
+}
+
 export default function GlobalError({ error, reset }: GlobalErrorProps) {
+  const friendlyMessage = resolveFriendlyErrorMessage(error);
+
   return (
     <Container size="sm" py="xl">
       <Center mih="60vh">
@@ -32,7 +45,7 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
               Đã xảy ra sự cố không mong muốn
             </Title>
             <Text c="dimmed" ta="center" size="sm">
-              {error.message || 'Hệ thống gặp lỗi khi tải trang. Vui lòng thử lại sau giây lát.'}
+              {friendlyMessage}
             </Text>
             <Group justify="center" mt="xs">
               <Button color="brand" leftSection={<IconRefresh size={16} />} onClick={reset}>

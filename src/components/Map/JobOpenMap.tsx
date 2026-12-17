@@ -249,9 +249,16 @@ function initOpenMapInstance({
 
     const handleStyleLoad = () => onStyleLoad(map);
     const handleMapError = () => onError(map);
+    const handleStyleImageMissing = (event: { id: string }) => {
+      if (!event.id || map.hasImage(event.id)) {
+        return;
+      }
+      map.addImage(event.id, { width: 1, height: 1, data: new Uint8Array(4) });
+    };
 
     map.on('style.load', handleStyleLoad);
     map.on('error', handleMapError);
+    map.on('styleimagemissing', handleStyleImageMissing);
 
     // Imperatively resize the WebGL canvas on sidebar toggle without triggering React re-renders
     let resizeObserver: ResizeObserver | null = null;
@@ -268,6 +275,7 @@ function initOpenMapInstance({
         resizeObserver?.disconnect();
         map.off('style.load', handleStyleLoad);
         map.off('error', handleMapError);
+        map.off('styleimagemissing', handleStyleImageMissing);
         map.remove();
       },
     };

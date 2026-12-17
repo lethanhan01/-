@@ -17,6 +17,8 @@ const RAW_HTML_TAG_RE =
   /<(?:div|span|p|h[1-6]|button|a|form|input|select|textarea|ul|ol|li|table|hr|img|svg)\b/g;
 const FORBIDDEN_JSX_PROP_RE = /\b(?:bd|bdrs)=|\bstyle=\{\{/g;
 const PX_PROP_RE = /\b[a-zA-Z]+=['"][^'"]*\d+px['"]/g;
+const USE_CLIENT_DIRECTIVE_RE = /^\s*['"]use client['"]\s*;?/m;
+const RSC_COMPOUND_TAG_RE = /<([A-Z][A-Za-z0-9]*\.[A-Z][A-Za-z0-9]*)\b/g;
 
 function walkFiles(dir) {
   const results = [];
@@ -213,6 +215,18 @@ function checkTsFile(violations, relPath, rawText, cleanText) {
   reportMatches(violations, relPath, rawText, cleanText, RAW_HTML_TAG_RE, 'no-raw-html');
   reportMatches(violations, relPath, rawText, cleanText, FORBIDDEN_JSX_PROP_RE, 'no-bd-bdrs-style');
   reportMatches(violations, relPath, rawText, cleanText, PX_PROP_RE, 'no-px-prop');
+
+  const isClientComponent = USE_CLIENT_DIRECTIVE_RE.test(cleanText);
+  if (!isClientComponent && /from\s+['"]@mantine\//.test(cleanText)) {
+    reportMatches(
+      violations,
+      relPath,
+      rawText,
+      cleanText,
+      RSC_COMPOUND_TAG_RE,
+      'no-rsc-compound-component'
+    );
+  }
 
   for (const tag of findJsxOpeningTags(cleanText, [
     'Box',

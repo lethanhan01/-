@@ -167,15 +167,21 @@ export async function requireOnboardedUser(opts?: {
   mode?: 'redirect' | 'throw';
 }): Promise<{ user: SessionAuthUser; profile: StudentProfile }> {
   const mode = opts?.mode ?? 'redirect';
-  const user = await requireAuth({ mode });
-  const profile = await getOrCreateProfile(user);
+  const current = await getCurrentProfile();
 
-  if (!profile.scheduleSetupCompleted) {
+  if (!current) {
+    if (mode === 'throw') {
+      throw new UnauthorizedError();
+    }
+    redirect('/login');
+  }
+
+  if (!current.profile.scheduleSetupCompleted) {
     if (mode === 'throw') {
       throw new ForbiddenError('SCHEDULE_SETUP_REQUIRED');
     }
     redirect('/schedule/setup');
   }
 
-  return { user, profile };
+  return current;
 }

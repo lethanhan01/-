@@ -1,4 +1,4 @@
-import { Container, Grid, Skeleton, Stack } from '@mantine/core';
+import { Container, Grid, GridCol, Skeleton, Stack } from '@mantine/core';
 
 export default function AppGroupLoading() {
   return (
@@ -6,16 +6,16 @@ export default function AppGroupLoading() {
       <Stack gap="md">
         <Skeleton h={44} radius="md" />
         <Grid gap="md">
-          <Grid.Col span={{ base: 12, md: 7 }}>
+          <GridCol span={{ base: 12, md: 7 }}>
             <Skeleton h={480} radius="md" />
-          </Grid.Col>
-          <Grid.Col span={{ base: 12, md: 5 }}>
+          </GridCol>
+          <GridCol span={{ base: 12, md: 5 }}>
             <Stack gap="sm">
               <Skeleton h={150} radius="md" />
               <Skeleton h={110} radius="md" />
               <Skeleton h={110} radius="md" />
             </Stack>
-          </Grid.Col>
+          </GridCol>
         </Grid>
       </Stack>
     </Container>

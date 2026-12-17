@@ -19,6 +19,8 @@ const mockState = vi.hoisted(() => ({
   zoomOutCalls: 0,
   addSourceCalls: [] as Array<{ id: string; source: object }>,
   addLayerCalls: [] as Array<{ id: string; type: string }>,
+  addImageCalls: [] as Array<{ id: string; image: unknown }>,
+  addedImageIds: new Set<string>(),
   popupSetTextCalls: [] as string[],
   markers: [] as Array<{
     element?: HTMLElement;
@@ -27,7 +29,7 @@ const mockState = vi.hoisted(() => ({
     lngLat?: [number, number];
     removed: boolean;
   }>,
-  eventHandlers: {} as Record<string, Array<() => void>>,
+  eventHandlers: {} as Record<string, Array<(event?: unknown) => void>>,
   shouldThrowOnMapInit: false,
   isStyleLoaded: false,
 }));
@@ -43,17 +45,24 @@ vi.mock('@openmapvn/openmapvn-gl', () => {
 
     addControl = vi.fn();
 
-    on = vi.fn((event: string, handler: () => void) => {
+    on = vi.fn((event: string, handler: (payload?: unknown) => void) => {
       mockState.eventHandlers[event] ??= [];
       mockState.eventHandlers[event].push(handler);
     });
 
-    off = vi.fn((event: string, handler: () => void) => {
+    off = vi.fn((event: string, handler: (payload?: unknown) => void) => {
       if (mockState.eventHandlers[event]) {
         mockState.eventHandlers[event] = mockState.eventHandlers[event].filter(
           (fn) => fn !== handler
         );
       }
+    });
+
+    hasImage = vi.fn((id: string) => mockState.addedImageIds.has(id));
+
+    addImage = vi.fn((id: string, image: unknown) => {
+      mockState.addedImageIds.add(id);
+      mockState.addImageCalls.push({ id, image });
     });
 
     resize = vi.fn();
@@ -254,6 +263,8 @@ describe('JobOpenMap', () => {
     mockState.zoomOutCalls = 0;
     mockState.addSourceCalls = [];
     mockState.addLayerCalls = [];
+    mockState.addImageCalls = [];
+    mockState.addedImageIds = new Set<string>();
     mockState.popupSetTextCalls = [];
     mockState.markers = [];
     mockState.eventHandlers = {};
@@ -576,5 +587,46 @@ describe('JobOpenMap', () => {
     expect(screen.getByText('Vị trí của bạn')).toBeInTheDocument();
     expect(screen.getByText('Đang tuyển')).toBeInTheDocument();
     expect(screen.getByText('Tuyển gấp')).toBeInTheDocument();
+  });
+
+  it('registers a transparent placeholder once on styleimagemissing and cleans up listener on unmount', () => {
+    const items = buildSampleItems();
+
+    const { unmount } = render(
+      <JobOpenMap
+        center={{
+          id: 'zone-bach-khoa-hn',
+          label: 'ĐH Bách khoa Hà Nội',
+          lat: 21.0056,
+          lng: 105.8431,
+        }}
+        radiusKm={5}
+        items={items}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+      />
+    );
+
+    const handlers = mockState.eventHandlers.styleimagemissing ?? [];
+    expect(handlers.length).toBeGreaterThan(0);
+
+    act(() => {
+      for (const handler of handlers) {
+        handler({ id: '' });
+        handler({ id: 'road_6' });
+        handler({ id: 'road_6' });
+      }
+    });
+
+    expect(mockState.addImageCalls).toHaveLength(1);
+    expect(mockState.addImageCalls[0]?.id).toBe('road_6');
+    expect(mockState.addImageCalls[0]?.image).toEqual({
+      width: 1,
+      height: 1,
+      data: new Uint8Array(4),
+    });
+
+    unmount();
+    expect(mockState.eventHandlers.styleimagemissing ?? []).toHaveLength(0);
   });
 });

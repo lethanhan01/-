@@ -1,7 +1,7 @@
 import { Suspense, type ReactNode } from 'react';
 import { AppLayout } from '@/components/Layout/AppLayout';
 import { requireOnboardedUser } from '@/server/dal/auth';
-import { getThreadsForUser } from '@/server/dal/messages';
+import { getUnreadMessagesCount } from '@/server/dal/messages';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,7 +11,7 @@ interface AppGroupLayoutProps {
 
 export default async function AppGroupLayout({ children }: Readonly<AppGroupLayoutProps>) {
   const { user, profile } = await requireOnboardedUser({ mode: 'redirect' });
-  const { unreadTotal } = await getThreadsForUser(user.id);
+  const unreadTotal = await getUnreadMessagesCount(user.id);
 
   return (
     <Suspense fallback={null}>

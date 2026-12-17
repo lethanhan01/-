@@ -135,7 +135,7 @@ export async function getFilteredJobsForUser(
   const hasValidUserId = uuidSchema.safeParse(userId).success;
 
   const [profileRows, zones, busySchedule, allCompanies, listingRows] = await Promise.all([
-    hasValidUserId
+    !filter?.zoneId && hasValidUserId
       ? db
           .select({ anchorZoneId: profiles.anchorZoneId })
           .from(profiles)
