@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { ANCHOR_ZONES } from '@/domain/constants';
 import { computePostOverallRating } from '@/domain/jobLogic';
 import type {
   JobStatus,
@@ -251,7 +250,6 @@ interface RawCompanySeed {
   lat: number;
   lng: number;
   trustScore: number;
-  reviewCount: number;
   mapVerified: boolean;
   businessLicenseCode: string | null;
   businessLicenseVerified: boolean;
@@ -305,7 +303,6 @@ interface RawPostSeed {
     jobQuality: number;
   };
   evidenceImages: string[];
-  helpfulCount: number;
   createdOffsetHours: number;
   comments: {
     key: string;
@@ -314,6 +311,25 @@ interface RawPostSeed {
     createdOffsetHours: number;
   }[];
 }
+
+const SEED_ANCHOR_ZONES: SeedAnchorZone[] = [
+  { id: 'zone-bach-khoa-hn', label: 'Đại học Bách khoa Hà Nội', lat: 21.0056, lng: 105.8431 },
+  { id: 'zone-dong-da-hn', label: 'Chùa Bộc - Thái Hà (Đống Đa)', lat: 21.0091, lng: 105.8286 },
+  { id: 'zone-cau-giay-hn', label: 'Xuân Thủy - Cầu Giấy', lat: 21.0368, lng: 105.7825 },
+  { id: 'zone-hoan-kiem-hn', label: 'Hồ Gươm - Phố Cổ (Hoàn Kiếm)', lat: 21.0285, lng: 105.8542 },
+];
+
+const PERSONA_KEYS = [
+  'peer-bao',
+  'peer-huy',
+  'peer-ngan',
+  'peer-tuan',
+  'peer-linh',
+  'peer-nam',
+  'peer-duyen',
+  'peer-khoi',
+  'peer-vy',
+] as const;
 
 const RAW_COMPANIES: RawCompanySeed[] = [
   {
@@ -325,7 +341,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0063,
     lng: 105.8461,
     trustScore: 4.7,
-    reviewCount: 28,
     mapVerified: true,
     businessLicenseCode: '0312948571',
     businessLicenseVerified: true,
@@ -360,7 +375,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0024,
     lng: 105.8466,
     trustScore: 4.4,
-    reviewCount: 19,
     mapVerified: true,
     businessLicenseCode: '0311874209',
     businessLicenseVerified: true,
@@ -382,7 +396,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0124,
     lng: 105.8226,
     trustScore: 4.8,
-    reviewCount: 34,
     mapVerified: true,
     businessLicenseCode: '0309451120',
     businessLicenseVerified: true,
@@ -412,7 +425,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0078,
     lng: 105.8294,
     trustScore: 4.6,
-    reviewCount: 22,
     mapVerified: true,
     businessLicenseCode: '0314782311',
     businessLicenseVerified: true,
@@ -434,7 +446,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 20.9862,
     lng: 105.8465,
     trustScore: 4.5,
-    reviewCount: 15,
     mapVerified: true,
     businessLicenseCode: '0301170922',
     businessLicenseVerified: true,
@@ -456,7 +467,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0085,
     lng: 105.8339,
     trustScore: 3.9,
-    reviewCount: 9,
     mapVerified: true,
     businessLicenseCode: null,
     businessLicenseVerified: false,
@@ -478,7 +488,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 20.9924,
     lng: 105.8406,
     trustScore: 2.1,
-    reviewCount: 11,
     mapVerified: false,
     businessLicenseCode: null,
     businessLicenseVerified: false,
@@ -495,7 +504,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0074,
     lng: 105.8456,
     trustScore: 4.5,
-    reviewCount: 17,
     mapVerified: true,
     businessLicenseCode: '0109842716',
     businessLicenseVerified: true,
@@ -511,7 +519,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0046,
     lng: 105.8467,
     trustScore: 4.3,
-    reviewCount: 12,
     mapVerified: true,
     businessLicenseCode: '0109216384',
     businessLicenseVerified: true,
@@ -527,7 +534,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0014,
     lng: 105.8458,
     trustScore: 4.4,
-    reviewCount: 21,
     mapVerified: true,
     businessLicenseCode: '0101732668',
     businessLicenseVerified: true,
@@ -543,7 +549,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0052,
     lng: 105.8453,
     trustScore: 4.1,
-    reviewCount: 9,
     mapVerified: true,
     businessLicenseCode: '0108561937',
     businessLicenseVerified: true,
@@ -559,7 +564,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0049,
     lng: 105.8513,
     trustScore: 4.2,
-    reviewCount: 14,
     mapVerified: true,
     businessLicenseCode: '0104918404',
     businessLicenseVerified: true,
@@ -575,7 +579,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0018,
     lng: 105.8414,
     trustScore: 4.6,
-    reviewCount: 16,
     mapVerified: true,
     businessLicenseCode: '0107985123',
     businessLicenseVerified: true,
@@ -591,7 +594,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0081,
     lng: 105.8486,
     trustScore: 4.7,
-    reviewCount: 19,
     mapVerified: true,
     businessLicenseCode: '0107439218',
     businessLicenseVerified: true,
@@ -607,7 +609,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0059,
     lng: 105.8464,
     trustScore: 4.0,
-    reviewCount: 11,
     mapVerified: true,
     businessLicenseCode: '0109027451',
     businessLicenseVerified: true,
@@ -623,7 +624,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0021,
     lng: 105.8476,
     trustScore: 4.5,
-    reviewCount: 13,
     mapVerified: true,
     businessLicenseCode: '0106672845',
     businessLicenseVerified: true,
@@ -639,7 +639,6 @@ const RAW_COMPANIES: RawCompanySeed[] = [
     lat: 21.0094,
     lng: 105.8384,
     trustScore: 4.3,
-    reviewCount: 18,
     mapVerified: true,
     businessLicenseCode: '0108893142',
     businessLicenseVerified: true,
@@ -1404,7 +1403,6 @@ const RAW_POSTS: RawPostSeed[] = [
     evidenceImages: [
       'https://images.unsplash.com/photo-1511920170033-f8396924c348?auto=format&fit=crop&w=700&q=80',
     ],
-    helpfulCount: 34,
     createdOffsetHours: -36,
     comments: [
       {
@@ -1434,7 +1432,6 @@ const RAW_POSTS: RawPostSeed[] = [
     evidenceImages: [
       'https://images.unsplash.com/photo-1554224155-6726b3ff858f?auto=format&fit=crop&w=700&q=80',
     ],
-    helpfulCount: 51,
     createdOffsetHours: -14,
     comments: [
       {
@@ -1464,7 +1461,6 @@ const RAW_POSTS: RawPostSeed[] = [
     evidenceImages: [
       'https://images.unsplash.com/photo-1521587760476-6c12a4b040da?auto=format&fit=crop&w=700&q=80',
     ],
-    helpfulCount: 22,
     createdOffsetHours: -72,
     comments: [],
   },
@@ -1480,7 +1476,6 @@ const RAW_POSTS: RawPostSeed[] = [
     evidenceImages: [
       'https://images.unsplash.com/photo-1578916171728-46686eac8d58?auto=format&fit=crop&w=700&q=80',
     ],
-    helpfulCount: 9,
     createdOffsetHours: -9,
     comments: [
       {
@@ -1511,7 +1506,6 @@ const RAW_POSTS: RawPostSeed[] = [
     evidenceImages: [
       'https://images.unsplash.com/photo-1523240795612-9a054b0db644?auto=format&fit=crop&w=700&q=80',
     ],
-    helpfulCount: 18,
     createdOffsetHours: -60,
     comments: [],
   },
@@ -1535,7 +1529,6 @@ const RAW_POSTS: RawPostSeed[] = [
       'https://images.unsplash.com/photo-1578916171728-46686eac8d58?auto=format&fit=crop&w=700&q=80',
       'https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=700&q=80',
     ],
-    helpfulCount: 27,
     createdOffsetHours: -18,
     comments: [],
   },
@@ -1558,7 +1551,6 @@ const RAW_POSTS: RawPostSeed[] = [
     evidenceImages: [
       'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=700&q=80',
     ],
-    helpfulCount: 16,
     createdOffsetHours: -30,
     comments: [],
   },
@@ -1581,8 +1573,268 @@ const RAW_POSTS: RawPostSeed[] = [
     evidenceImages: [
       'https://images.unsplash.com/photo-1604719312566-8912e9227c6a?auto=format&fit=crop&w=700&q=80',
     ],
-    helpfulCount: 11,
     createdOffsetHours: -52,
+    comments: [],
+  },
+  {
+    key: 'post-review-circlek',
+    type: 'review',
+    companyKey: 'comp-circlek',
+    authorKey: 'peer-vy',
+    verifiedWorker: true,
+    title: 'Review ca chiều tại Circle K 112 Tạ Quang Bửu — trả lương đúng hẹn',
+    content:
+      'Cửa hàng ngay gần khu Bách Khoa nên đi học xong tạt sang làm rất tiện. Hợp đồng part-time ký rõ từ ngày đầu, cấp áo miễn phí và trả lương 2 kỳ vào mùng 5 và 20 đúng lịch.',
+    criteriaRatings: {
+      salaryTransparency: 4,
+      environment: 5,
+      scheduleFlexibility: 4,
+      benefits: 4,
+      jobQuality: 5,
+    },
+    evidenceImages: [],
+    createdOffsetHours: -44,
+    comments: [],
+  },
+  {
+    key: 'post-review-maytea',
+    type: 'review',
+    companyKey: 'comp-maytea',
+    authorKey: 'peer-duyen',
+    verifiedWorker: true,
+    title: 'Trải nghiệm làm phục vụ tại Trà Sữa Mây Phạm Ngọc Thạch',
+    content:
+      'Quán ở 84 Phạm Ngọc Thạch khá đông khách buổi tối nhưng đồng nghiệp thân thiện, hướng dẫn pha chế tận tình. Lương nhận chuyển khoản đủ giờ làm, không thu tiền cọc hay giữ giấy tờ.',
+    criteriaRatings: {
+      salaryTransparency: 4,
+      environment: 4,
+      scheduleFlexibility: 4,
+      benefits: 4,
+      jobQuality: 4,
+    },
+    evidenceImages: [],
+    createdOffsetHours: -48,
+    comments: [],
+  },
+  {
+    key: 'post-review-anhduong',
+    type: 'review',
+    companyKey: 'comp-anhduong',
+    authorKey: 'peer-huy',
+    verifiedWorker: false,
+    interviewedOnly: true,
+    title: 'Đánh giá sau buổi phỏng vấn tại Cơ sở Sự kiện Ánh Dương (Ngõ 190 Giải Phóng)',
+    content:
+      'Đi phỏng vấn ở khu Phương Liệt, Thanh Xuân nhưng bên tuyển dụng không đưa hợp đồng văn bản, yêu cầu đóng trước 450.000đ phí đồng phục mới xếp lịch. Sinh viên nên cân nhắc kỹ trước khi nhận việc.',
+    criteriaRatings: {
+      salaryTransparency: 1,
+      environment: 2,
+      scheduleFlexibility: 2,
+      benefits: 2,
+      jobQuality: 3,
+    },
+    evidenceImages: [],
+    createdOffsetHours: -56,
+    comments: [],
+  },
+  {
+    key: 'post-review-dacoffee',
+    type: 'review',
+    companyKey: 'comp-hust-dacoffee',
+    authorKey: 'peer-bao',
+    verifiedWorker: true,
+    title: 'Review 4 tháng làm Barista tại Da Coffee 75 Đại Cồ Việt',
+    content:
+      'Quán nằm sát cổng Bách Khoa, không gian sạch sẽ và máy lạnh mát. Quản lý cho sinh viên đăng ký lịch trước đầu tuần để tránh trùng tiết học, trả lương minh bạch đúng mùng 5.',
+    criteriaRatings: {
+      salaryTransparency: 5,
+      environment: 5,
+      scheduleFlexibility: 4,
+      benefits: 4,
+      jobQuality: 5,
+    },
+    evidenceImages: [],
+    createdOffsetHours: -64,
+    comments: [],
+  },
+  {
+    key: 'post-review-brewlab',
+    type: 'review',
+    companyKey: 'comp-hust-brewlab',
+    authorKey: 'peer-nam',
+    verifiedWorker: true,
+    title: 'Làm ca tối tại Brew Lab Coffee 36 Tạ Quang Bửu khá ổn định',
+    content:
+      'Khách chủ yếu là sinh viên ngồi học bài nên không khí nhẹ nhàng. Đào tạo pha chế bài bản có tính lương, hỗ trợ gửi xe miễn phí cho nhân viên ca tối.',
+    criteriaRatings: {
+      salaryTransparency: 4,
+      environment: 5,
+      scheduleFlexibility: 4,
+      benefits: 4,
+      jobQuality: 4,
+    },
+    evidenceImages: [],
+    createdOffsetHours: -68,
+    comments: [],
+  },
+  {
+    key: 'post-review-circlek-lenghi',
+    type: 'review',
+    companyKey: 'comp-hust-circlek-lenghi',
+    authorKey: 'peer-tuan',
+    verifiedWorker: true,
+    title: 'Thu ngân ca tối ở Circle K 101 Lê Thanh Nghị minh bạch giờ công',
+    content:
+      'Chấm công bằng phần mềm rõ ràng từng phút tăng ca, có phụ cấp sau 22h. Khu vực Đồng Tâm đông sinh viên nên cuối tuần hơi bận nhưng đồng đội hỗ trợ rất tốt.',
+    criteriaRatings: {
+      salaryTransparency: 5,
+      environment: 4,
+      scheduleFlexibility: 4,
+      benefits: 4,
+      jobQuality: 5,
+    },
+    evidenceImages: [],
+    createdOffsetHours: -76,
+    comments: [],
+  },
+  {
+    key: 'post-review-comtam',
+    type: 'review',
+    companyKey: 'comp-hust-comtam',
+    authorKey: 'peer-khoi',
+    verifiedWorker: true,
+    title: 'Review ca trưa tại Cơm tấm Mộc 15 Trần Đại Nghĩa',
+    content:
+      'Quán đông vào khung 11h30-13h nhưng được bao ăn trưa miễn phí sau ca nên tiết kiệm đáng kể cho sinh viên. Chủ quán trả lương đều hàng tuần, dễ xin nghỉ khi trùng lịch thi.',
+    criteriaRatings: {
+      salaryTransparency: 4,
+      environment: 4,
+      scheduleFlexibility: 4,
+      benefits: 4,
+      jobQuality: 4,
+    },
+    evidenceImages: [],
+    createdOffsetHours: -80,
+    comments: [],
+  },
+  {
+    key: 'post-review-winmart-bachmai',
+    type: 'review',
+    companyKey: 'comp-hust-winmart-bachmai',
+    authorKey: 'peer-vy',
+    verifiedWorker: true,
+    title: 'Trải nghiệm bán hàng part-time tại WinMart+ 42 Bạch Mai',
+    content:
+      'Công việc chủ yếu xếp hàng lên kệ, kiểm hạn sử dụng và hỗ trợ quầy thu ngân. Lịch ca chia rõ ràng theo tuần, cửa hàng trưởng hỗ trợ đổi ca rất linh hoạt.',
+    criteriaRatings: {
+      salaryTransparency: 4,
+      environment: 4,
+      scheduleFlexibility: 5,
+      benefits: 4,
+      jobQuality: 4,
+    },
+    evidenceImages: [],
+    createdOffsetHours: -84,
+    comments: [],
+  },
+  {
+    key: 'post-review-bakery-giaiphong',
+    type: 'review',
+    companyKey: 'comp-hust-bakery-giaiphong',
+    authorKey: 'peer-ngan',
+    verifiedWorker: true,
+    title: 'Bếp Nhỏ Bakery 128 Giải Phóng — môi trường dễ thương, lương đúng hẹn',
+    content:
+      'Không gian tiệm bánh gọn gàng, sạch sẽ ở khu Phương Mai, Đống Đa. Quản lý hướng dẫn đóng hộp và tư vấn bánh rất nhiệt tình, cuối ca hay tặng bánh mới cho nhân viên.',
+    criteriaRatings: {
+      salaryTransparency: 5,
+      environment: 5,
+      scheduleFlexibility: 4,
+      benefits: 4,
+      jobQuality: 5,
+    },
+    evidenceImages: [],
+    createdOffsetHours: -88,
+    comments: [],
+  },
+  {
+    key: 'post-review-english-daicoviet',
+    type: 'review',
+    companyKey: 'comp-hust-english-dai-co-viet',
+    authorKey: 'peer-linh',
+    verifiedWorker: true,
+    title: 'Trợ giảng tiếng Anh tại Horizon English 22 Đại Cồ Việt cực kỳ uy tín',
+    content:
+      'Cơ sở Lê Đại Hành cách cổng Parabol vài phút đi bộ. Hợp đồng CTV ghi rõ mức lương theo buổi, thanh toán đúng ngày 10, rất hợp với sinh viên muốn luyện giao tiếp tiếng Anh.',
+    criteriaRatings: {
+      salaryTransparency: 5,
+      environment: 5,
+      scheduleFlexibility: 5,
+      benefits: 4,
+      jobQuality: 5,
+    },
+    evidenceImages: [],
+    createdOffsetHours: -92,
+    comments: [],
+  },
+  {
+    key: 'post-review-tea-taquangbuu',
+    type: 'review',
+    companyKey: 'comp-hust-tea-taquangbuu',
+    authorKey: 'peer-duyen',
+    verifiedWorker: true,
+    title: 'Review đứng quầy order tại Mây Tea & Topping 9 Tạ Quang Bửu',
+    content:
+      'Ngay đầu phố Tạ Quang Bửu nên tiện đi lại giữa các ca học. Công việc vừa sức, được thử việc có lương và thanh toán đúng thỏa thuận ban đầu.',
+    criteriaRatings: {
+      salaryTransparency: 4,
+      environment: 4,
+      scheduleFlexibility: 4,
+      benefits: 4,
+      jobQuality: 4,
+    },
+    evidenceImages: [],
+    createdOffsetHours: -96,
+    comments: [],
+  },
+  {
+    key: 'post-review-book-lenghi',
+    type: 'review',
+    companyKey: 'comp-hust-book-lenghi',
+    authorKey: 'peer-ngan',
+    verifiedWorker: true,
+    title: 'Làm thêm tại Nhà sách Sinh viên 66 Lê Thanh Nghị rất nhẹ nhàng',
+    content:
+      'Phù hợp cho bạn nào thích môi trường yên tĩnh, chủ yếu sắp xếp giáo trình và văn phòng phẩm. Lương chuyển khoản rõ ràng, quản lý tạo điều kiện nghỉ ôn thi cuối kỳ.',
+    criteriaRatings: {
+      salaryTransparency: 5,
+      environment: 5,
+      scheduleFlexibility: 4,
+      benefits: 4,
+      jobQuality: 5,
+    },
+    evidenceImages: [],
+    createdOffsetHours: -100,
+    comments: [],
+  },
+  {
+    key: 'post-review-cinema-xadan',
+    type: 'review',
+    companyKey: 'comp-hust-cinema-xadan',
+    authorKey: 'peer-khoi',
+    verifiedWorker: true,
+    title: 'Review soát vé & quầy bắp nước tại Lumi Cinema 29 Xã Đàn',
+    content:
+      'Rạp ở khu Phương Liên, Đống Đa khá hiện đại, có phụ cấp gửi xe sau 22h và đào tạo nghiệp vụ có lương. Cuối tuần khách đông nhưng phân ca hợp lý nên không bị quá tải.',
+    criteriaRatings: {
+      salaryTransparency: 4,
+      environment: 5,
+      scheduleFlexibility: 4,
+      benefits: 4,
+      jobQuality: 4,
+    },
+    evidenceImages: [],
+    createdOffsetHours: -104,
     comments: [],
   },
 ];
@@ -1622,7 +1874,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
     },
   ];
 
-  const anchorZones: SeedAnchorZone[] = ANCHOR_ZONES.map((z) => ({
+  const anchorZones: SeedAnchorZone[] = SEED_ANCHOR_ZONES.map((z) => ({
     id: z.id,
     label: z.label,
     lat: z.lat,
@@ -1873,7 +2125,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
     const syncedTrustScore = hasReviews
       ? Number((ratings.reduce((acc, v) => acc + v, 0) / ratings.length).toFixed(1))
       : raw.trustScore;
-    const syncedReviewCount = hasReviews ? ratings.length : raw.reviewCount;
+    const syncedReviewCount = hasReviews ? ratings.length : 0;
 
     return {
       id: companyId(raw.key),
@@ -1946,24 +2198,48 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
     }))
   );
 
-  const communityPosts: SeedCommunityPost[] = RAW_POSTS.map((raw) => ({
-    id: postId(raw.key),
-    type: raw.type,
-    companyId: raw.companyKey ? companyId(raw.companyKey) : null,
-    authorId: profileId(raw.authorKey),
-    verifiedWorker: raw.verifiedWorker,
-    interviewedOnly: raw.interviewedOnly ?? false,
-    title: raw.title,
-    content: raw.content,
-    ratingSalaryTransparency: raw.criteriaRatings?.salaryTransparency ?? null,
-    ratingEnvironment: raw.criteriaRatings?.environment ?? null,
-    ratingScheduleFlexibility: raw.criteriaRatings?.scheduleFlexibility ?? null,
-    ratingBenefits: raw.criteriaRatings?.benefits ?? null,
-    ratingJobQuality: raw.criteriaRatings?.jobQuality ?? null,
-    evidenceImages: raw.evidenceImages,
-    helpfulCount: raw.helpfulCount,
-    createdAt: offsetDate(nowMs, raw.createdOffsetHours),
-  }));
+  const postHelpfulVotes: SeedPostHelpfulVote[] = [];
+  const voteCountByPostId = new Map<string, number>();
+
+  for (let idx = 0; idx < RAW_POSTS.length; idx += 1) {
+    const raw = RAW_POSTS[idx];
+    const currentPostId = postId(raw.key);
+    const eligibleVoters = PERSONA_KEYS.filter((personaKey) => personaKey !== raw.authorKey);
+    const maxVotes = Math.min(8, eligibleVoters.length);
+    const voteCount = 2 + ((idx * 3 + raw.key.length) % (maxVotes - 1));
+
+    for (let v = 0; v < voteCount; v += 1) {
+      const voterKey = eligibleVoters[(idx + v) % eligibleVoters.length];
+      postHelpfulVotes.push({
+        postId: currentPostId,
+        userId: profileId(voterKey),
+        createdAt: offsetDate(nowMs, raw.createdOffsetHours + 0.5 + v * 0.25),
+      });
+    }
+    voteCountByPostId.set(currentPostId, voteCount);
+  }
+
+  const communityPosts: SeedCommunityPost[] = RAW_POSTS.map((raw) => {
+    const currentPostId = postId(raw.key);
+    return {
+      id: currentPostId,
+      type: raw.type,
+      companyId: raw.companyKey ? companyId(raw.companyKey) : null,
+      authorId: profileId(raw.authorKey),
+      verifiedWorker: raw.verifiedWorker,
+      interviewedOnly: raw.interviewedOnly ?? false,
+      title: raw.title,
+      content: raw.content,
+      ratingSalaryTransparency: raw.criteriaRatings?.salaryTransparency ?? null,
+      ratingEnvironment: raw.criteriaRatings?.environment ?? null,
+      ratingScheduleFlexibility: raw.criteriaRatings?.scheduleFlexibility ?? null,
+      ratingBenefits: raw.criteriaRatings?.benefits ?? null,
+      ratingJobQuality: raw.criteriaRatings?.jobQuality ?? null,
+      evidenceImages: raw.evidenceImages,
+      helpfulCount: voteCountByPostId.get(currentPostId) ?? 0,
+      createdAt: offsetDate(nowMs, raw.createdOffsetHours),
+    };
+  });
 
   const postComments: SeedPostComment[] = RAW_POSTS.flatMap((raw) =>
     raw.comments.map((comment) => ({
@@ -2102,7 +2378,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
     jobShifts,
     jobEditHistory,
     communityPosts,
-    postHelpfulVotes: [],
+    postHelpfulVotes,
     postComments,
     chatThreads,
     chatThreadReads,

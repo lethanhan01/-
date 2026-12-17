@@ -7,7 +7,6 @@ import {
   IconAward,
   IconCalendarTime,
   IconCheck,
-  IconFileSpreadsheet,
   IconFileText,
   IconHelp,
   IconHistory,
@@ -48,7 +47,6 @@ import {
   parseCsvSchedule,
   type ParsedSchedulePreview,
   parseIcsSchedule,
-  simulateImageOcrSchedule,
 } from '@/domain/scheduleParser';
 import {
   type ApplicationRecord,
@@ -335,25 +333,18 @@ function ScheduleTabPanel({
         setParsedPreview(parseCsvSchedule(content));
         return;
       }
-      setParsedPreview(simulateImageOcrSchedule(file.name));
+      notifications.show({
+        title: 'Định dạng tệp không hỗ trợ',
+        message: 'Chỉ hỗ trợ nhập thời khóa biểu từ tệp .ics hoặc .csv.',
+        color: 'danger',
+      });
     } catch {
       notifications.show({
         title: 'Không đọc được thời khóa biểu',
-        message: 'Vui lòng thử lại với tệp .ics, .csv hoặc ảnh hợp lệ.',
+        message: 'Vui lòng thử lại với tệp .ics hoặc .csv hợp lệ.',
         color: 'danger',
       });
     }
-  };
-
-  const handleLoadSampleCsv = () => {
-    const sampleCsv = [
-      'T2,07:00,11:00,Cấu trúc dữ liệu & Giải thuật',
-      'T3,13:00,17:00,Cơ sở dữ liệu',
-      'T4,07:00,11:00,Mạng máy tính',
-      'T5,13:00,16:00,Kỹ năng mềm',
-      'T6,07:00,10:00,Anh văn chuyên ngành',
-    ].join('\n');
-    setParsedPreview(parseCsvSchedule(sampleCsv));
   };
 
   const handleApplyParsed = async () => {
@@ -376,23 +367,14 @@ function ScheduleTabPanel({
           <Group justify="space-between" wrap="wrap">
             <Stack gap={2}>
               <Title order={2} size="h4">
-                Quét hoặc Nhập thời khóa biểu
+                Nhập thời khóa biểu
               </Title>
               <Text size="xs" c="dimmed">
-                Tải lên tệp `.ics`, `.csv` (parse tự động) hoặc ảnh chụp thời khóa biểu (mô phỏng
-                OCR), sau đó chỉnh tay trực tiếp trên lưới tuần.
+                Tải lên tệp `.ics` hoặc `.csv` để đọc tự động, sau đó chỉnh tay trực tiếp trên lưới
+                tuần.
               </Text>
             </Stack>
             <Group gap="xs">
-              <Button
-                size="xs"
-                variant="light"
-                leftSection={<IconFileSpreadsheet size={15} />}
-                onClick={handleLoadSampleCsv}
-                disabled={saving}
-              >
-                Nạp nhanh TKB mẫu ĐHQG
-              </Button>
               <Button
                 size="xs"
                 variant="default"
@@ -418,12 +400,11 @@ function ScheduleTabPanel({
             onReject={() => {
               notifications.show({
                 title: 'Tệp không hợp lệ',
-                message: 'Chỉ hỗ trợ tệp .ics, .csv hoặc ảnh PNG/JPG dung lượng tối đa 5MB.',
+                message: 'Chỉ hỗ trợ tệp .ics hoặc .csv dung lượng tối đa 5MB.',
                 color: 'danger',
               });
             }}
             accept={{
-              'image/*': ['.png', '.jpg', '.jpeg'],
               'text/csv': ['.csv'],
               'text/calendar': ['.ics'],
               'text/plain': ['.csv', '.ics'],
@@ -443,11 +424,10 @@ function ScheduleTabPanel({
               </Dropzone.Idle>
               <Stack gap={2}>
                 <Text size="sm" fw={600}>
-                  Kéo thả file `.ics`, `.csv` hoặc ảnh lịch học tại đây
+                  Kéo thả file `.ics` hoặc `.csv` lịch học tại đây
                 </Text>
                 <Text size="xs" c="dimmed">
-                  Hỗ trợ định dạng CSV `T2,07:30,11:30,Tên môn`, lịch Google Calendar `.ics` hoặc
-                  ảnh chụp màn hình portal trường.
+                  Hỗ trợ định dạng CSV `T2,07:30,11:30,Tên môn` hoặc lịch Google Calendar `.ics`.
                 </Text>
               </Stack>
             </Group>
@@ -458,10 +438,7 @@ function ScheduleTabPanel({
               <Stack gap="xs">
                 <Text size="xs">
                   Đã nhận diện {parsedPreview.subjects.length} khung tiết học bận (nguồn:{' '}
-                  {parsedPreview.source === 'ocr-simulated'
-                    ? 'Mô phỏng OCR từ ảnh'
-                    : parsedPreview.source.toUpperCase()}
-                  ):
+                  {parsedPreview.source.toUpperCase()}):
                 </Text>
                 <Group gap="xs" wrap="wrap">
                   {parsedPreview.subjects.map((sub) => (

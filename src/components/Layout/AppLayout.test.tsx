@@ -1,9 +1,12 @@
-import { render, screen, userEvent, waitFor } from '@test-utils';
+import { act, render, screen, userEvent, waitFor } from '@test-utils';
+import { renderToString } from 'react-dom/server';
+import { hydrateRoot } from 'react-dom/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Text } from '@mantine/core';
+import { MantineProvider, Text, type MantineColorSchemeManager } from '@mantine/core';
 import { ModalsProvider } from '@mantine/modals';
 import { Notifications } from '@mantine/notifications';
 import type { StudentProfile } from '@/domain/types';
+import { cssVariablesResolver, theme } from '@/theme';
 
 const mockRouter = vi.hoisted(() => ({
   replace: vi.fn(),
@@ -144,6 +147,77 @@ describe('AppLayout', () => {
       expect(mockSignOutAction).toHaveBeenCalledTimes(1);
     });
     expect(mockRouter.replace).toHaveBeenCalledWith('/login');
-    expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+    expect(mockRouter.refresh).not.toHaveBeenCalled();
+  });
+
+  it('hydrates AppLayout without recoverable errors when localStorage has dark color scheme', async () => {
+    const ssrManager: MantineColorSchemeManager = {
+      get: (defaultValue) => defaultValue,
+      set: () => {},
+      subscribe: () => {},
+      unsubscribe: () => {},
+      clear: () => {},
+    };
+
+    mockNavigation.pathname = '/';
+    mockNavigation.search = '';
+    window.localStorage.clear();
+
+    const serverHtml = renderToString(
+      <MantineProvider
+        theme={theme}
+        cssVariablesResolver={cssVariablesResolver}
+        defaultColorScheme="auto"
+        colorSchemeManager={ssrManager}
+      >
+        <ModalsProvider>
+          <Notifications />
+          <AppLayout profile={SAMPLE_PROFILE} unreadMessagesCount={2}>
+            <Text>Nội dung trang chính</Text>
+          </AppLayout>
+        </ModalsProvider>
+      </MantineProvider>
+    );
+
+    window.localStorage.setItem('mantine-color-scheme-value', 'dark');
+
+    const container = document.createElement('div');
+    container.innerHTML = serverHtml;
+    document.body.appendChild(container);
+
+    const onRecoverableError = vi.fn();
+    let root: ReturnType<typeof hydrateRoot> | null = null;
+
+    try {
+      await act(async () => {
+        root = hydrateRoot(
+          container,
+          <MantineProvider
+            theme={theme}
+            cssVariablesResolver={cssVariablesResolver}
+            defaultColorScheme="auto"
+          >
+            <ModalsProvider>
+              <Notifications />
+              <AppLayout profile={SAMPLE_PROFILE} unreadMessagesCount={2}>
+                <Text>Nội dung trang chính</Text>
+              </AppLayout>
+            </ModalsProvider>
+          </MantineProvider>,
+          { onRecoverableError }
+        );
+      });
+
+      expect(onRecoverableError).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Đổi chế độ màu sáng tối' })).toBeInTheDocument();
+    } finally {
+      if (root) {
+        await act(async () => {
+          root?.unmount();
+        });
+      }
+      container.remove();
+      window.localStorage.clear();
+    }
   });
 });

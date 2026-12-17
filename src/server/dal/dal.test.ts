@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ANCHOR_ZONES, HUST_UNIVERSITY_NAME } from '@/domain/constants';
+import type { StudentAnchorZone } from '@/domain/types';
 import {
   anchorZones,
   applications,
@@ -17,6 +17,12 @@ import {
   profiles,
   studentBusyBlocks,
 } from '@/server/db/schema';
+
+const TEST_UNIVERSITY = 'Đại học Bách khoa Hà Nội';
+const TEST_ANCHOR_ZONES: StudentAnchorZone[] = [
+  { id: 'zone-bach-khoa-hn', label: 'Đại học Bách khoa Hà Nội', lat: 21.0056, lng: 105.8431 },
+  { id: 'zone-cau-giay-hn', label: 'Xuân Thủy - Cầu Giấy', lat: 21.0368, lng: 105.7825 },
+];
 
 vi.mock('server-only', () => ({}));
 
@@ -62,6 +68,7 @@ import {
   computeUnreadCount,
   getThreadMessagesForUser,
   getThreadsForUser,
+  getUnreadMessagesCount,
 } from './messages';
 import { getAnchorZones, getBusyScheduleByUserId, getUserActivityHistory } from './profile';
 
@@ -118,11 +125,11 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
     expect(isVerifiedStudentEmail('student@gmail.com', '2026-04-15T10:00:00Z')).toBe(false);
   });
 
-  it('creates profile idempotently with HUST_UNIVERSITY_NAME default and onConflictDoNothing when missing', async () => {
+  it('creates profile idempotently with DB first anchorZone (or null when empty) and generic university fallback', async () => {
     const createdRow = {
       id: USER_A,
       fullName: 'Nguyễn Minh Anh',
-      university: HUST_UNIVERSITY_NAME,
+      university: 'Chưa cập nhật',
       major: 'Khoa học máy tính',
       yearLabel: 'Năm 3',
       phone: '0912345678',
@@ -132,13 +139,14 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
       reputationPoints: 0,
       verifiedStudent: true,
       scheduleSetupCompleted: false,
-      anchorZoneId: 'zone-bach-khoa-hn',
+      anchorZoneId: null,
       createdAt: new Date('2026-04-15T10:00:00Z'),
       updatedAt: new Date('2026-04-15T10:00:00Z'),
     };
 
     const selectMock = vi
       .fn()
+      .mockReturnValueOnce({ from: vi.fn(() => makeSelectChain([])) })
       .mockReturnValueOnce({ from: vi.fn(() => makeSelectChain([])) })
       .mockReturnValueOnce({ from: vi.fn(() => makeSelectChain([createdRow])) });
 
@@ -168,14 +176,15 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
       expect.objectContaining({
         id: USER_A,
         fullName: 'Nguyễn Minh Anh',
-        university: HUST_UNIVERSITY_NAME,
-        anchorZoneId: 'zone-bach-khoa-hn',
+        university: 'Chưa cập nhật',
+        anchorZoneId: null,
         verifiedStudent: true,
         scheduleSetupCompleted: false,
       })
     );
     expect(onConflictDoNothing).toHaveBeenCalledTimes(1);
-    expect(profile.university).toBe(HUST_UNIVERSITY_NAME);
+    expect(profile.university).toBe('Chưa cập nhật');
+    expect(profile.anchorZoneId).toBeNull();
     expect(profile.verifiedStudent).toBe(true);
     expect(profile.scheduleSetupCompleted).toBe(false);
   });
@@ -184,7 +193,7 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
     const existingRow = {
       id: USER_A,
       fullName: 'Nguyễn Minh Anh',
-      university: HUST_UNIVERSITY_NAME,
+      university: TEST_UNIVERSITY,
       major: 'CNTT',
       yearLabel: 'Năm 3',
       phone: '0912345678',
@@ -241,7 +250,7 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
     const unboardedRow = {
       id: USER_A,
       fullName: 'Minh Anh',
-      university: HUST_UNIVERSITY_NAME,
+      university: TEST_UNIVERSITY,
       major: 'CNTT',
       yearLabel: 'Năm 2',
       phone: '0912345678',
@@ -296,7 +305,7 @@ describe('DAL jobs (Review Focus #1: malformed UUID never touches Postgres)', ()
           },
         ],
       ],
-      [anchorZones, ANCHOR_ZONES],
+      [anchorZones, TEST_ANCHOR_ZONES],
       [
         studentBusyBlocks,
         [
@@ -420,7 +429,204 @@ describe('DAL jobs (Review Focus #1: malformed UUID never touches Postgres)', ()
     expect(result.items).toHaveLength(1);
     expect(result.items[0].job.id).toBe(JOB_1);
     expect(result.items[0].matchPercent).toBe(50);
-    expect(result.anchorZone.id).toBe('zone-bach-khoa-hn');
+    expect(result.anchorZone?.id).toBe('zone-bach-khoa-hn');
+  });
+
+  it('returns anchorZone: null and distanceKm: null when anchor_zones table is empty, and excludes unreviewed companies when minTrust > 0', async () => {
+    const now = new Date('2026-12-17T08:00:00.000Z');
+    const future = new Date(Date.now() + 86_400_000 * 7);
+
+    const tableRows = new Map<unknown, unknown[]>([
+      [profiles, [{ id: USER_A, anchorZoneId: null }]],
+      [anchorZones, []],
+      [studentBusyBlocks, []],
+      [
+        companies,
+        [
+          {
+            id: COMPANY_1,
+            name: 'Quán Mới Chưa Review',
+            category: 'F&B',
+            address: '10 Tạ Quang Bửu',
+            district: 'Hai Bà Trưng',
+            lat: 21.0056,
+            lng: 105.8431,
+            trustScore: 0,
+            reviewCount: 0,
+            mapVerified: false,
+            businessLicenseCode: null,
+            businessLicenseVerified: false,
+            warningFlag: null,
+            videoPreview: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      ],
+      [companyPhotos, []],
+      [
+        jobListings,
+        [
+          {
+            id: JOB_1,
+            dedupeKey: 'new-company-job',
+            companyId: COMPANY_1,
+            createdBy: null,
+            title: 'Phục vụ mới',
+            hourlyWageVnd: 30000,
+            payCycle: 'Theo tháng',
+            description: 'Mô tả việc làm',
+            hasWrittenContract: true,
+            depositRequired: false,
+            holdIdCard: false,
+            probationNote: '',
+            sourceName: 'Sinh viên chia sẻ',
+            status: 'new',
+            postedAt: now,
+            updatedAt: now,
+            expiresAt: future,
+          },
+        ],
+      ],
+      [jobShifts, []],
+      [jobEditHistory, []],
+    ]);
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
+      })),
+    });
+
+    const unfiltered = await getFilteredJobsForUser(USER_A, { radiusKm: 5, minTrust: 0 });
+    expect(unfiltered.anchorZone).toBeNull();
+    expect(unfiltered.items).toHaveLength(1);
+    expect(unfiltered.items[0].distanceKm).toBeNull();
+
+    const highTrust = await getFilteredJobsForUser(USER_A, { minTrust: 3.5 });
+    expect(highTrust.items).toHaveLength(0);
+  });
+
+  it('uses custom filter.origin for distance calculation, radius filtering, and sorting while preserving anchorZone', async () => {
+    const now = new Date('2026-12-17T08:00:00.000Z');
+    const future = new Date(Date.now() + 86_400_000 * 7);
+    const COMPANY_2 = '44444444-4444-4444-8444-444444444445';
+
+    const tableRows = new Map<unknown, unknown[]>([
+      [[profiles][0], [{ id: USER_A, anchorZoneId: 'zone-bach-khoa-hn' }]],
+      [anchorZones, TEST_ANCHOR_ZONES],
+      [studentBusyBlocks, []],
+      [
+        companies,
+        [
+          {
+            id: COMPANY_1,
+            name: 'Highlands Bách Khoa',
+            category: 'F&B',
+            address: '1 Đại Cồ Việt',
+            district: 'Hai Bà Trưng',
+            lat: 21.0056,
+            lng: 105.8431,
+            trustScore: 4.8,
+            reviewCount: 12,
+            mapVerified: true,
+            businessLicenseCode: '0101234567',
+            businessLicenseVerified: true,
+            warningFlag: null,
+            videoPreview: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: COMPANY_2,
+            name: 'The Coffee House Xuân Thủy',
+            category: 'F&B',
+            address: '122 Xuân Thủy',
+            district: 'Cầu Giấy',
+            lat: 21.0368,
+            lng: 105.7825,
+            trustScore: 4.6,
+            reviewCount: 9,
+            mapVerified: true,
+            businessLicenseCode: '0109999999',
+            businessLicenseVerified: true,
+            warningFlag: null,
+            videoPreview: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      ],
+      [companyPhotos, []],
+      [
+        jobListings,
+        [
+          {
+            id: JOB_1,
+            dedupeKey: 'hust-job',
+            companyId: COMPANY_1,
+            createdBy: null,
+            title: 'Barista Bách Khoa',
+            hourlyWageVnd: 32000,
+            payCycle: 'Theo tháng',
+            description: 'Gần Bách Khoa',
+            hasWrittenContract: true,
+            depositRequired: false,
+            holdIdCard: false,
+            probationNote: '',
+            sourceName: 'StudentVerified',
+            status: 'new',
+            postedAt: now,
+            updatedAt: now,
+            expiresAt: future,
+          },
+          {
+            id: JOB_2,
+            dedupeKey: 'cau-giay-job',
+            companyId: COMPANY_2,
+            createdBy: null,
+            title: 'Barista Cầu Giấy',
+            hourlyWageVnd: 32000,
+            payCycle: 'Theo tháng',
+            description: 'Gần Xuân Thủy',
+            hasWrittenContract: true,
+            depositRequired: false,
+            holdIdCard: false,
+            probationNote: '',
+            sourceName: 'StudentVerified',
+            status: 'new',
+            postedAt: now,
+            updatedAt: now,
+            expiresAt: future,
+          },
+        ],
+      ],
+      [jobShifts, []],
+      [jobEditHistory, []],
+    ]);
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
+      })),
+    });
+
+    // Origin near Cau Giay (21.0368, 105.7825) with radius 2km should return only JOB_2 (~0 km)
+    const filtered = await getFilteredJobsForUser(USER_A, {
+      origin: { lat: 21.0368, lng: 105.7825 },
+      radiusKm: 2,
+    });
+
+    expect(filtered.anchorZone?.id).toBe('zone-bach-khoa-hn');
+    expect(filtered.items).toHaveLength(1);
+    expect(filtered.items[0].job.id).toBe(JOB_2);
+    expect(filtered.items[0].distanceKm).toBeLessThan(0.1);
+
+    // Without radius limit, JOB_2 (closer to origin) should be sorted before JOB_1
+    const allSorted = await getFilteredJobsForUser(USER_A, {
+      origin: { lat: 21.0368, lng: 105.7825 },
+    });
+    expect(allSorted.items.map((item) => item.job.id)).toEqual([JOB_2, JOB_1]);
   });
 });
 
@@ -571,7 +777,7 @@ describe('DAL community (all 3 post types, helpfulByMe, malformed companyId, tru
           createdAt: now,
         },
         authorName: 'Nguyễn Minh Anh',
-        authorUniversity: HUST_UNIVERSITY_NAME,
+        authorUniversity: TEST_UNIVERSITY,
         authorReputationPoints: 120,
       },
       {
@@ -594,7 +800,7 @@ describe('DAL community (all 3 post types, helpfulByMe, malformed companyId, tru
           createdAt: now,
         },
         authorName: 'Trần Quốc Bảo',
-        authorUniversity: HUST_UNIVERSITY_NAME,
+        authorUniversity: TEST_UNIVERSITY,
         authorReputationPoints: 45,
       },
       {
@@ -617,7 +823,7 @@ describe('DAL community (all 3 post types, helpfulByMe, malformed companyId, tru
           createdAt: now,
         },
         authorName: 'Trần Quốc Bảo',
-        authorUniversity: HUST_UNIVERSITY_NAME,
+        authorUniversity: TEST_UNIVERSITY,
         authorReputationPoints: 45,
       },
     ];
@@ -677,6 +883,78 @@ describe('DAL community (all 3 post types, helpfulByMe, malformed companyId, tru
     expect(feed.jobIdByCompanyId[COMPANY_1]).toBe(JOB_1);
   });
 
+  it('omits criteriaRatings when any of the 5 review rating columns is null', async () => {
+    const now = new Date('2026-04-15T12:00:00Z');
+    const postRows = [
+      {
+        post: {
+          id: POST_1,
+          type: 'review' as const,
+          companyId: COMPANY_1,
+          authorId: USER_A,
+          verifiedWorker: true,
+          interviewedOnly: false,
+          title: 'Review thiếu rating benefits',
+          content: 'Nội dung đánh giá có ratingBenefits = null',
+          ratingSalaryTransparency: 5,
+          ratingEnvironment: 4,
+          ratingScheduleFlexibility: 4,
+          ratingBenefits: null,
+          ratingJobQuality: 5,
+          evidenceImages: [],
+          helpfulCount: 2,
+          createdAt: now,
+        },
+        authorName: 'Nguyễn Minh Anh',
+        authorUniversity: TEST_UNIVERSITY,
+        authorReputationPoints: 120,
+      },
+      {
+        post: {
+          id: POST_2,
+          type: 'review' as const,
+          companyId: COMPANY_1,
+          authorId: USER_B,
+          verifiedWorker: true,
+          interviewedOnly: false,
+          title: 'Review thiếu rating jobQuality',
+          content: 'Nội dung đánh giá có ratingJobQuality = null',
+          ratingSalaryTransparency: 5,
+          ratingEnvironment: 4,
+          ratingScheduleFlexibility: 4,
+          ratingBenefits: 4,
+          ratingJobQuality: null,
+          evidenceImages: [],
+          helpfulCount: 1,
+          createdAt: now,
+        },
+        authorName: 'Trần Quốc Bảo',
+        authorUniversity: TEST_UNIVERSITY,
+        authorReputationPoints: 45,
+      },
+    ];
+
+    const tableRows = new Map<unknown, unknown[]>([
+      [communityPosts, postRows],
+      [postComments, []],
+      [postHelpfulVotes, []],
+      [companies, []],
+      [companyPhotos, []],
+      [jobListings, []],
+    ]);
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
+      })),
+    });
+
+    const feed = await getCommunityFeed(USER_A);
+
+    expect(feed.posts.find((p) => p.id === POST_1)?.criteriaRatings).toBeUndefined();
+    expect(feed.posts.find((p) => p.id === POST_2)?.criteriaRatings).toBeUndefined();
+  });
+
   it('recomputes company trustScore and reviewCount from review posts', async () => {
     const whereUpdate = vi.fn().mockResolvedValue(undefined);
     const setUpdate = vi.fn(() => ({ where: whereUpdate }));
@@ -716,6 +994,27 @@ describe('DAL community (all 3 post types, helpfulByMe, malformed companyId, tru
       })
     );
   });
+  it('resets trustScore and reviewCount to 0 when company has no review posts', async () => {
+    const whereUpdate = vi.fn().mockResolvedValue(undefined);
+    const setUpdate = vi.fn(() => ({ where: whereUpdate }));
+    const updateMock = vi.fn(() => ({ set: setUpdate }));
+
+    const fakeTx = {
+      select: vi.fn(() => ({
+        from: vi.fn(() => makeSelectChain([])),
+      })),
+      update: updateMock,
+    };
+
+    await recomputeCompanyTrustScore(fakeTx as never, COMPANY_1);
+
+    expect(setUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trustScore: 0,
+        reviewCount: 0,
+      })
+    );
+  });
 });
 
 describe('DAL applications & profile guards', () => {
@@ -728,7 +1027,7 @@ describe('DAL applications & profile guards', () => {
     expect(mockGetDb).not.toHaveBeenCalled();
   });
 
-  it('falls back to ANCHOR_ZONES when anchor_zones table is empty', async () => {
+  it('returns empty array from getAnchorZones when anchor_zones table is empty', async () => {
     mockGetDb.mockReturnValue({
       select: vi.fn(() => ({
         from: vi.fn(() => makeSelectChain([])),
@@ -736,7 +1035,7 @@ describe('DAL applications & profile guards', () => {
     });
 
     const zones = await getAnchorZones();
-    expect(zones).toEqual(ANCHOR_ZONES);
+    expect(zones).toEqual([]);
   });
 
   it('converts student_busy_blocks into BusyScheduleMap and returns empty map for invalid UUID', async () => {
@@ -796,7 +1095,7 @@ describe('DAL applications & profile guards', () => {
           {
             id: USER_B,
             fullName: 'Trần Quốc Bảo',
-            university: HUST_UNIVERSITY_NAME,
+            university: TEST_UNIVERSITY,
             major: 'Điện tử Viễn thông',
             yearLabel: 'Năm 4',
             phone: '0987654321',
@@ -944,7 +1243,7 @@ describe('DAL applications & profile guards', () => {
               selectedShiftIds: ['s1'],
               selectedShiftLabels: ['Ca Tối T2'],
               applicantName: 'Minh Anh',
-              university: HUST_UNIVERSITY_NAME,
+              university: TEST_UNIVERSITY,
               phone: '0912345678',
               email: 'minhanh@hust.edu.vn',
               introNote: 'Sẵn sàng làm tối',
@@ -980,6 +1279,7 @@ describe('DAL applications & profile guards', () => {
     expect(detail?.scheduleMatch.matchPercent).toBe(100);
     expect(detail?.existingApplication?.id).toBe('app-1');
     expect(detail?.allCompanies).toHaveLength(1);
+    expect(detail?.anchorZones).toEqual([]);
   });
 
   it('getUserApplications and getUserActivityHistory return empty results safely for invalid UUIDs', async () => {
@@ -989,5 +1289,53 @@ describe('DAL applications & profile guards', () => {
       myPosts: [],
     });
     expect(mockGetDb).not.toHaveBeenCalled();
+  });
+
+  it('requireOnboardedUser throws UnauthorizedError or redirects to /login when unauthenticated', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
+
+    await expect(requireOnboardedUser({ mode: 'throw' })).rejects.toBeInstanceOf(UnauthorizedError);
+    await expect(requireOnboardedUser({ mode: 'redirect' })).rejects.toThrow(
+      'NEXT_REDIRECT:/login'
+    );
+    expect(mockGetDb).not.toHaveBeenCalled();
+  });
+
+  it('getUnreadMessagesCount skips DB on invalid UUID and executes a single aggregate query for valid UUIDs', async () => {
+    await expect(getUnreadMessagesCount('not-a-uuid')).resolves.toBe(0);
+    expect(mockGetDb).not.toHaveBeenCalled();
+
+    const fromMock = vi.fn(() => makeSelectChain([{ count: 4 }]));
+    const selectMock = vi.fn(() => ({ from: fromMock }));
+    mockGetDb.mockReturnValue({ select: selectMock });
+
+    const unread = await getUnreadMessagesCount(USER_A);
+
+    expect(unread).toBe(4);
+    expect(selectMock).toHaveBeenCalledTimes(1);
+    expect(fromMock).toHaveBeenCalledWith(chatMessages);
+  });
+
+  it('getFilteredJobsForUser skips querying profiles when filter.zoneId is already provided', async () => {
+    const queriedTables: unknown[] = [];
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          queriedTables.push(table);
+          if (table === anchorZones) {
+            return makeSelectChain(TEST_ANCHOR_ZONES);
+          }
+          return makeSelectChain([]);
+        }),
+      })),
+    });
+
+    const result = await getFilteredJobsForUser(USER_A, {
+      radiusKm: 10,
+      zoneId: 'zone-bach-khoa-hn',
+    });
+
+    expect(result.anchorZone?.id).toBe('zone-bach-khoa-hn');
+    expect(queriedTables).not.toContain(profiles);
   });
 });

@@ -1,7 +1,7 @@
 import { BusyBlockInput, BusyScheduleMap, WEEKDAYS, Weekday } from './types';
 
 export interface ParsedSchedulePreview {
-  source: 'ics' | 'csv' | 'ocr-simulated';
+  source: 'ics' | 'csv';
   subjects: { day: Weekday; startHour: number; endHour: number; title: string }[];
   busyMap: BusyScheduleMap;
 }
@@ -265,25 +265,3 @@ export function parseIcsSchedule(content: string): ParsedSchedulePreview {
 
   return { source: 'ics', subjects, busyMap };
 }
-
-/**
- * Simulates OCR extraction when a student uploads an image of their university timetable.
- */
-export function simulateImageOcrSchedule(fileName: string): ParsedSchedulePreview {
-  const busyMap = createEmptyBusyMap();
-  const subjects: ParsedSchedulePreview['subjects'] = [
-    { day: 'mon', startHour: 7, endHour: 11, title: 'Cấu trúc dữ liệu & Giải thuật' },
-    { day: 'tue', startHour: 13, endHour: 17, title: 'Cơ sở dữ liệu' },
-    { day: 'wed', startHour: 7, endHour: 11, title: 'Mạng máy tính' },
-    { day: 'thu', startHour: 13, endHour: 16, title: 'Kỹ năng giao tiếp & Teamwork' },
-    { day: 'fri', startHour: 7, endHour: 10, title: `Anh văn chuyên ngành (${fileName})` },
-  ];
-
-  for (const s of subjects) {
-    addBusyRange(busyMap, s.day, s.startHour, s.endHour);
-  }
-
-  return { source: 'ocr-simulated', subjects, busyMap };
-}
-
-export const SAMPLE_WEEKDAYS = WEEKDAYS;

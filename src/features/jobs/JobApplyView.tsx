@@ -112,6 +112,7 @@ export function JobApplyView({
         jobId: job.id,
         selectedShiftIds: values.selectedShiftIds,
         applicantName: values.applicantName.trim(),
+        university: values.university.trim(),
         phone: values.phone.trim(),
         email: values.email.trim(),
         introNote: values.introNote.trim(),
@@ -135,7 +136,6 @@ export function JobApplyView({
         color: 'success',
       });
       router.push('/profile?tab=history');
-      router.refresh();
     } catch (error) {
       notifications.show({
         title: 'Không thể gửi hồ sơ ứng tuyển',

@@ -1,7 +1,6 @@
 import 'server-only';
 
 import { eq, inArray } from 'drizzle-orm';
-import { ANCHOR_ZONES } from '@/domain/constants';
 import {
   computeJobScheduleMatch,
   deduplicateAndFilterJobs,
@@ -37,8 +36,6 @@ import { getExistingApplicationForJob } from './applications';
 import { getCommunityPostsByCompanyId, loadCompaniesWithPhotos } from './community';
 import { getAnchorZones, getBusyScheduleByUserId } from './profile';
 
-const DEFAULT_ANCHOR_ZONE_ID = 'zone-bach-khoa-hn';
-
 export interface JobsFilterInput {
   radiusKm?: number;
   minWage?: number;
@@ -47,6 +44,7 @@ export interface JobsFilterInput {
   periods?: ShiftPeriod[];
   search?: string;
   zoneId?: string;
+  origin?: { lat: number; lng: number };
   status?: JobStatus;
 }
 
@@ -58,6 +56,7 @@ export interface JobDetailPayload {
   companyPosts: CommunityPost[];
   existingApplication: ApplicationRecord | null;
   allCompanies: Company[];
+  anchorZones: StudentAnchorZone[];
 }
 
 function normalizeSearchToken(value: string): string {
@@ -126,7 +125,7 @@ export async function getFilteredJobsForUser(
   filter?: JobsFilterInput
 ): Promise<{
   items: MapJobItem[];
-  anchorZone: StudentAnchorZone;
+  anchorZone: StudentAnchorZone | null;
   dedupeStats: DedupeStats;
   busySchedule: BusyScheduleMap;
   syncedAt: string;
@@ -135,7 +134,7 @@ export async function getFilteredJobsForUser(
   const hasValidUserId = uuidSchema.safeParse(userId).success;
 
   const [profileRows, zones, busySchedule, allCompanies, listingRows] = await Promise.all([
-    hasValidUserId
+    !filter?.zoneId && hasValidUserId
       ? db
           .select({ anchorZoneId: profiles.anchorZoneId })
           .from(profiles)
@@ -187,9 +186,13 @@ export async function getFilteredJobsForUser(
     mergedDuplicatesCount,
   } = deduplicateAndFilterJobs(rawJobs);
 
-  const preferredZoneId = filter?.zoneId ?? profileRows[0]?.anchorZoneId ?? DEFAULT_ANCHOR_ZONE_ID;
+  const preferredZoneId = filter?.zoneId ?? profileRows[0]?.anchorZoneId ?? null;
   const anchorZone =
-    zones.find((zone) => zone.id === preferredZoneId) ?? zones[0] ?? ANCHOR_ZONES[0];
+    (preferredZoneId ? zones.find((zone) => zone.id === preferredZoneId) : undefined) ??
+    zones[0] ??
+    null;
+  const distanceOrigin =
+    filter?.origin ?? (anchorZone ? { lat: anchorZone.lat, lng: anchorZone.lng } : null);
 
   const companyById = new Map(allCompanies.map((company) => [company.id, company]));
   const items: MapJobItem[] = [];
@@ -200,20 +203,26 @@ export async function getFilteredJobsForUser(
       continue;
     }
 
-    const distanceKm = haversineDistanceKm(
-      anchorZone.lat,
-      anchorZone.lng,
-      company.lat,
-      company.lng
-    );
+    const distanceKm = distanceOrigin
+      ? haversineDistanceKm(distanceOrigin.lat, distanceOrigin.lng, company.lat, company.lng)
+      : null;
 
-    if (filter?.radiusKm !== undefined && filter.radiusKm > 0 && distanceKm > filter.radiusKm) {
+    if (
+      distanceKm !== null &&
+      filter?.radiusKm !== undefined &&
+      filter.radiusKm > 0 &&
+      distanceKm > filter.radiusKm
+    ) {
       continue;
     }
     if (filter?.minWage !== undefined && job.hourlyWageVnd < filter.minWage) {
       continue;
     }
-    if (filter?.minTrust !== undefined && company.trustScore < filter.minTrust) {
+    if (
+      filter?.minTrust !== undefined &&
+      filter.minTrust > 0 &&
+      (company.reviewCount === 0 || company.trustScore < filter.minTrust)
+    ) {
       continue;
     }
     if (filter?.status && job.status !== filter.status) {
@@ -247,7 +256,7 @@ export async function getFilteredJobsForUser(
     if (b.matchPercent !== a.matchPercent) {
       return b.matchPercent - a.matchPercent;
     }
-    return a.distanceKm - b.distanceKm;
+    return (a.distanceKm ?? Number.POSITIVE_INFINITY) - (b.distanceKm ?? Number.POSITIVE_INFINITY);
   });
 
   return {
@@ -285,6 +294,7 @@ export async function getJobDetailById(
     busySchedule,
     companyPosts,
     existingApplication,
+    anchorZonesList,
   ] = await Promise.all([
     db.select().from(jobListings).where(eq(jobListings.dedupeKey, targetRow.dedupeKey)),
     db.select().from(jobShifts).where(eq(jobShifts.jobId, targetRow.id)),
@@ -293,6 +303,7 @@ export async function getJobDetailById(
     getBusyScheduleByUserId(userId),
     getCommunityPostsByCompanyId(userId, targetRow.companyId),
     getExistingApplicationForJob(userId, targetRow.id),
+    getAnchorZones(),
   ]);
 
   const company = allCompanies.find((item) => item.id === targetRow.companyId);
@@ -325,5 +336,6 @@ export async function getJobDetailById(
     companyPosts,
     existingApplication,
     allCompanies,
+    anchorZones: anchorZonesList,
   };
 }

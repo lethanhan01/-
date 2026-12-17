@@ -1,13 +1,11 @@
-import type { ShiftPeriod, StudentAnchorZone, Weekday } from './types';
+import type { ShiftPeriod, Weekday } from './types';
 
-export const HUST_UNIVERSITY_NAME = 'Đại học Bách khoa Hà Nội';
-
-export const ANCHOR_ZONES: StudentAnchorZone[] = [
-  { id: 'zone-bach-khoa-hn', label: 'Đại học Bách khoa Hà Nội', lat: 21.0056, lng: 105.8431 },
-  { id: 'zone-dong-da-hn', label: 'Chùa Bộc - Thái Hà (Đống Đa)', lat: 21.0091, lng: 105.8286 },
-  { id: 'zone-cau-giay-hn', label: 'Xuân Thủy - Cầu Giấy', lat: 21.0368, lng: 105.7825 },
-  { id: 'zone-hoan-kiem-hn', label: 'Hồ Gươm - Phố Cổ (Hoàn Kiếm)', lat: 21.0285, lng: 105.8542 },
-];
+export const HANOI_BOUNDS = {
+  minLat: 20.5,
+  maxLat: 21.5,
+  minLng: 105.2,
+  maxLng: 106.2,
+} as const;
 
 export const PHOTO_FALLBACK = `data:image/svg+xml;utf8,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="360" viewBox="0 0 600 360"><rect width="600" height="360" fill="#E2E8F0"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#475569" font-family="sans-serif" font-size="20">Ảnh thực tế nơi làm việc</text></svg>'

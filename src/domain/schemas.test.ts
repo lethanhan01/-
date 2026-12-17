@@ -49,12 +49,13 @@ describe('domain schemas', () => {
       ).toBe(false);
     });
 
-    it('validates signUpSchema with required student fields', () => {
+    it('validates signUpSchema with required student fields including university', () => {
       expect(
         signUpSchema.safeParse({
           email: 'minhanh@sis.hust.edu.vn',
           password: 'password123',
           fullName: 'Nguyễn Minh Anh',
+          university: 'Đại học Bách khoa Hà Nội',
           major: 'Khoa học Máy tính',
           yearLabel: 'Năm 3',
           phone: '0912345678',
@@ -64,8 +65,20 @@ describe('domain schemas', () => {
       expect(
         signUpSchema.safeParse({
           email: 'minhanh@sis.hust.edu.vn',
+          password: 'password123',
+          fullName: 'Nguyễn Minh Anh',
+          major: 'Khoa học Máy tính',
+          yearLabel: 'Năm 3',
+          phone: '0912345678',
+        }).success
+      ).toBe(false);
+
+      expect(
+        signUpSchema.safeParse({
+          email: 'minhanh@sis.hust.edu.vn',
           password: '123',
           fullName: '',
+          university: '',
           major: '',
           yearLabel: '',
           phone: '',
@@ -75,7 +88,7 @@ describe('domain schemas', () => {
   });
 
   describe('updateProfileSchema', () => {
-    it('accepts valid profile updates and strips immutable email field', () => {
+    it('accepts valid profile updates and strips immutable email and scheduleSetupCompleted fields', () => {
       const parsed = updateProfileSchema.safeParse({
         fullName: 'Trần Văn B',
         major: 'Kỹ thuật Máy tính',
@@ -93,6 +106,7 @@ describe('domain schemas', () => {
         expect(parsed.data.fullName).toBe('Trần Văn B');
         expect(parsed.data.anchorZoneId).toBe('zone-bach-khoa-hn');
         expect('email' in parsed.data).toBe(false);
+        expect('scheduleSetupCompleted' in parsed.data).toBe(false);
       }
     });
   });
@@ -226,7 +240,7 @@ describe('domain schemas', () => {
       description: 'Hỗ trợ pha chế cơ bản, được đào tạo có lương trong tuần đầu tiên.',
     };
 
-    it('accepts either existing companyId uuid or newCompanyName >= 2', () => {
+    it('accepts either existing companyId uuid or newCompanyName >= 2 and allows server-resolved coordinates from zoneId', () => {
       expect(shareTrustedJobSchema.safeParse({ ...baseJob, companyId: VALID_UUID_1 }).success).toBe(
         true
       );
@@ -234,10 +248,27 @@ describe('domain schemas', () => {
         shareTrustedJobSchema.safeParse({ ...baseJob, newCompanyName: 'Quán Cà Phê Bách Khoa' })
           .success
       ).toBe(true);
+      expect(
+        shareTrustedJobSchema.safeParse({
+          address: baseJob.address,
+          zoneId: 'zone-bach-khoa-hn',
+          newCompanyName: 'Quán Cà Phê Bách Khoa',
+          title: baseJob.title,
+          hourlyWageVnd: baseJob.hourlyWageVnd,
+          shiftPeriods: baseJob.shiftPeriods,
+          description: baseJob.description,
+        }).success
+      ).toBe(true);
     });
 
     it('rejects missing company reference, low wage, empty shifts, or short text', () => {
-      expect(shareTrustedJobSchema.safeParse(baseJob).success).toBe(false);
+      const missingCompany = shareTrustedJobSchema.safeParse(baseJob);
+      expect(missingCompany.success).toBe(false);
+      if (!missingCompany.success) {
+        expect(missingCompany.error.issues.map((issue) => issue.message)).toContain(
+          'Cần chọn doanh nghiệp có sẵn hoặc nhập tên địa điểm mới'
+        );
+      }
       expect(
         shareTrustedJobSchema.safeParse({
           ...baseJob,
@@ -276,6 +307,7 @@ describe('domain schemas', () => {
         jobId: VALID_UUID_1,
         selectedShiftIds: [VALID_UUID_2],
         applicantName: 'Nguyễn Minh Anh',
+        university: 'Đại học Bách khoa Hà Nội',
         phone: '0912345678',
         email: 'minhanh@sis.hust.edu.vn',
         introNote: 'Em có thể làm tối T2-T4-T6.',
@@ -284,15 +316,25 @@ describe('domain schemas', () => {
         confirmedTerms: true as const,
       };
       expect(submitApplicationSchema.safeParse(validApp).success).toBe(true);
+      expect(submitApplicationSchema.safeParse({ ...validApp, university: '' }).success).toBe(
+        false
+      );
       expect(submitApplicationSchema.safeParse({ ...validApp, selectedShiftIds: [] }).success).toBe(
         false
       );
       expect(
         submitApplicationSchema.safeParse({ ...validApp, selectedShiftIds: ['shift-1'] }).success
       ).toBe(false);
-      expect(
-        submitApplicationSchema.safeParse({ ...validApp, confirmedTerms: false }).success
-      ).toBe(false);
+      const unconfirmedTerms = submitApplicationSchema.safeParse({
+        ...validApp,
+        confirmedTerms: false,
+      });
+      expect(unconfirmedTerms.success).toBe(false);
+      if (!unconfirmedTerms.success) {
+        expect(unconfirmedTerms.error.issues[0]?.message).toBe(
+          'Bạn cần xác nhận đã đọc điều khoản công việc'
+        );
+      }
     });
 
     it('validates submitScamReportSchema', () => {
@@ -358,6 +400,34 @@ describe('domain schemas', () => {
         expect(parsed.data.onlyMatch).toBe(true);
         expect(parsed.data.status).toBe('urgent');
       }
+    });
+
+    it('accepts paired lat/lng coordinates and rejects partial or out-of-range coordinates', () => {
+      const valid = jobsFilterQuerySchema.safeParse({
+        lat: '21.0368',
+        lng: '105.7825',
+        radiusKm: '5',
+      });
+      expect(valid.success).toBe(true);
+      if (valid.success) {
+        expect(valid.data.lat).toBe(21.0368);
+        expect(valid.data.lng).toBe(105.7825);
+      }
+
+      const partialLat = jobsFilterQuerySchema.safeParse({ lat: '21.0368' });
+      expect(partialLat.success).toBe(false);
+      if (!partialLat.success) {
+        expect(partialLat.error.issues[0]?.message).toBe('Cần cung cấp đồng thời cả lat và lng');
+      }
+      expect(jobsFilterQuerySchema.safeParse({ lng: '105.7825' }).success).toBe(false);
+      expect(jobsFilterQuerySchema.safeParse({ lat: 'Infinity', lng: '105.7825' }).success).toBe(
+        false
+      );
+      expect(jobsFilterQuerySchema.safeParse({ lat: '91', lng: '105.7825' }).success).toBe(false);
+      expect(jobsFilterQuerySchema.safeParse({ lat: '21.0368', lng: '181' }).success).toBe(false);
+      expect(jobsFilterQuerySchema.safeParse({ lat: 'abc', lng: '105.7825' }).success).toBe(false);
+      expect(jobsFilterQuerySchema.safeParse({ lat: '   ', lng: '105.7825' }).success).toBe(false);
+      expect(jobsFilterQuerySchema.safeParse({ lat: '21.0368', lng: '  ' }).success).toBe(false);
     });
   });
 

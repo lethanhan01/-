@@ -46,7 +46,13 @@ import {
   CRITERIA_RATING_ITEMS,
   REPUTATION_TOOLTIP,
 } from '@/domain/jobLogic';
-import type { CommunityPost, Company, PostType, StudentProfile } from '@/domain/types';
+import type {
+  CommunityPost,
+  Company,
+  PostType,
+  StudentAnchorZone,
+  StudentProfile,
+} from '@/domain/types';
 import { formatDateVi } from '@/lib/format';
 import { addCommentAction, toggleHelpfulAction } from '@/server/actions/community';
 import { openOrCreateThreadAction } from '@/server/actions/messages';
@@ -59,6 +65,7 @@ export interface CommunityFeedViewProps {
   profile: StudentProfile;
   initialPosts: CommunityPost[];
   companies: Company[];
+  anchorZones: StudentAnchorZone[];
   jobIdByCompanyId: Record<string, string>;
   initialCompose?: string;
   initialCompanyId?: string;
@@ -328,6 +335,7 @@ export function CommunityFeedView({
   profile,
   initialPosts,
   companies,
+  anchorZones,
   jobIdByCompanyId,
   initialCompose,
   initialCompanyId,
@@ -691,6 +699,7 @@ export function CommunityFeedView({
         opened={composerOpened}
         onClose={handleCloseComposer}
         companies={companies}
+        anchorZones={anchorZones}
         prefillCompanyId={companyFilterId || undefined}
         initialMode={composerMode}
       />

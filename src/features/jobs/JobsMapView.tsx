@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
+  IconAlertTriangle,
   IconArrowRight,
   IconClockCheck,
   IconFilter,
@@ -11,6 +12,7 @@ import {
 } from '@tabler/icons-react';
 import {
   ActionIcon,
+  Alert,
   Badge,
   Box,
   Button,
@@ -35,11 +37,12 @@ import { TrustBadge } from '@/components/TrustBadge/TrustBadge';
 import { formatVnd, JOB_STATUS_META } from '@/domain/jobLogic';
 import type { DedupeStats, MapJobItem, ShiftPeriod, StudentAnchorZone } from '@/domain/types';
 import { formatTimeVi } from '@/lib/format';
+import { type ClientLocationError, useClientLocation } from './useClientLocation';
 import classes from './JobsMapView.module.css';
 
 export interface JobsMapViewProps {
   initialItems: MapJobItem[];
-  anchorZone: StudentAnchorZone;
+  anchorZone: StudentAnchorZone | null;
   dedupeStats: DedupeStats;
   initialSyncedAt: string;
   highlightJobId?: string;
@@ -47,18 +50,21 @@ export interface JobsMapViewProps {
 
 interface JobsApiResponse {
   items: MapJobItem[];
-  anchorZone: StudentAnchorZone;
+  anchorZone: StudentAnchorZone | null;
   dedupeStats: DedupeStats;
   syncedAt: string;
 }
 
-function buildJobsApiUrl(filters: {
+interface JobsFilterState {
   radiusKm: string;
   minWage: string;
   minTrust: string;
   onlyMatchingSchedule: boolean;
   selectedPeriods: ShiftPeriod[];
-}): string {
+  origin: { lat: number; lng: number } | null;
+}
+
+function buildJobsApiUrl(filters: JobsFilterState): string {
   const params = new URLSearchParams();
   if (filters.radiusKm !== '0') {
     params.set('radiusKm', filters.radiusKm);
@@ -74,6 +80,10 @@ function buildJobsApiUrl(filters: {
   }
   if (filters.selectedPeriods.length > 0) {
     params.set('periods', filters.selectedPeriods.join(','));
+  }
+  if (filters.origin) {
+    params.set('lat', String(Number(filters.origin.lat.toFixed(6))));
+    params.set('lng', String(Number(filters.origin.lng.toFixed(6))));
   }
 
   const query = params.toString();
@@ -130,14 +140,16 @@ function JobListCard({
 
         <Group justify="space-between" align="center" wrap="wrap">
           <Group gap="xs">
-            <Badge
-              size="xs"
-              variant="outline"
-              color="neutral"
-              leftSection={<IconMapPin size={11} />}
-            >
-              {item.distanceKm.toFixed(1)} km
-            </Badge>
+            {item.distanceKm !== null ? (
+              <Badge
+                size="xs"
+                variant="outline"
+                color="neutral"
+                leftSection={<IconMapPin size={11} />}
+              >
+                {item.distanceKm.toFixed(1)} km
+              </Badge>
+            ) : null}
             {item.job.duplicateCount > 1 ? (
               <Badge size="xs" color="brand" variant="light">
                 Gộp {item.job.duplicateCount} nguồn
@@ -166,7 +178,7 @@ export function JobsMapView({
   highlightJobId,
 }: Readonly<JobsMapViewProps>) {
   const [items, setItems] = useState<MapJobItem[]>(initialItems);
-  const [anchorZone, setAnchorZone] = useState<StudentAnchorZone>(initialAnchorZone);
+  const [anchorZone, setAnchorZone] = useState<StudentAnchorZone | null>(initialAnchorZone);
   const [dedupeStats, setDedupeStats] = useState<DedupeStats>(initialDedupeStats);
   const [syncedAt, setSyncedAt] = useState<string>(initialSyncedAt);
   const [onlyMatchingSchedule, setOnlyMatchingSchedule] = useState(false);
@@ -178,20 +190,50 @@ export function JobsMapView({
   const [isFetching, setIsFetching] = useState(false);
   const [filtersOpened, { toggle: toggleFilters }] = useDisclosure(false);
 
-  const isFirstRenderRef = useRef(true);
+  const handleLocationError = useCallback((error: ClientLocationError) => {
+    notifications.show({
+      title: error.title,
+      message: error.message,
+      color:
+        error.code === 'permission_denied' || error.code === 'unsupported' ? 'warning' : 'danger',
+    });
+  }, []);
+
+  const {
+    locationSource,
+    gpsPosition,
+    isLocating,
+    locateRevision,
+    isOutsideHanoi,
+    requestLocation,
+    useAnchorZone,
+  } = useClientLocation({ onError: handleLocationError });
+
+  const activeOrigin = useMemo(
+    () =>
+      locationSource === 'gps' && gpsPosition
+        ? { lat: gpsPosition.lat, lng: gpsPosition.lng }
+        : null,
+    [locationSource, gpsPosition]
+  );
+
+  const initialUrl = useMemo(
+    () =>
+      buildJobsApiUrl({
+        radiusKm: '10',
+        minWage: '0',
+        minTrust: '0',
+        onlyMatchingSchedule: false,
+        selectedPeriods: [],
+        origin: null,
+      }),
+    []
+  );
+  const lastFetchedUrlRef = useRef<string>(initialUrl);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const fetchFilteredJobs = useCallback(
-    async (
-      filters: {
-        radiusKm: string;
-        minWage: string;
-        minTrust: string;
-        onlyMatchingSchedule: boolean;
-        selectedPeriods: ShiftPeriod[];
-      },
-      options?: { notifyOnSuccess?: boolean }
-    ) => {
+    async (filters: JobsFilterState, options?: { notifyOnSuccess?: boolean }) => {
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -250,19 +292,30 @@ export function JobsMapView({
   );
 
   useEffect(() => {
-    if (isFirstRenderRef.current) {
-      isFirstRenderRef.current = false;
-      return;
-    }
-
-    void fetchFilteredJobs({
+    const nextFilters: JobsFilterState = {
       radiusKm,
       minWage,
       minTrust,
       onlyMatchingSchedule,
       selectedPeriods,
-    });
-  }, [fetchFilteredJobs, radiusKm, minWage, minTrust, onlyMatchingSchedule, selectedPeriods]);
+      origin: activeOrigin,
+    };
+    const nextUrl = buildJobsApiUrl(nextFilters);
+    if (nextUrl === lastFetchedUrlRef.current) {
+      return;
+    }
+    lastFetchedUrlRef.current = nextUrl;
+
+    void fetchFilteredJobs(nextFilters);
+  }, [
+    fetchFilteredJobs,
+    radiusKm,
+    minWage,
+    minTrust,
+    onlyMatchingSchedule,
+    selectedPeriods,
+    activeOrigin,
+  ]);
 
   useEffect(
     () => () => {
@@ -279,6 +332,7 @@ export function JobsMapView({
         minTrust,
         onlyMatchingSchedule,
         selectedPeriods,
+        origin: activeOrigin,
       },
       { notifyOnSuccess: true }
     );
@@ -293,15 +347,59 @@ export function JobsMapView({
   return (
     <Grid gap="md">
       <Grid.Col span={{ base: 12, md: 7 }}>
-        <Box className={classes.leftPanel}>
-          <JobOpenMapDynamic
-            center={anchorZone}
-            radiusKm={Number(radiusKm) > 0 ? Number(radiusKm) : null}
-            items={items}
-            selectedJobId={activeItem?.job.id ?? null}
-            onSelectJob={(jobId) => setSelectedJobId(jobId)}
-          />
-        </Box>
+        <Stack gap="xs" className={classes.leftPanel}>
+          {isOutsideHanoi ? (
+            <Alert
+              color="warning"
+              variant="light"
+              icon={<IconAlertTriangle size={18} />}
+              title="Vị trí GPS ngoài khu vực Hà Nội"
+            >
+              <Stack gap="xs">
+                <Text size="xs">
+                  Vị trí hiện tại của bạn nằm ngoài khu vực Hà Nội (nơi tập trung dữ liệu việc làm).
+                </Text>
+                <Group gap="xs" wrap="wrap">
+                  {anchorZone ? (
+                    <Button
+                      size="compact-xs"
+                      variant="filled"
+                      color="brand"
+                      onClick={useAnchorZone}
+                    >
+                      Dùng khu vực neo
+                    </Button>
+                  ) : null}
+                  {radiusKm !== '0' ? (
+                    <Button
+                      size="compact-xs"
+                      variant="light"
+                      color="neutral"
+                      onClick={() => setRadiusKm('0')}
+                    >
+                      Xem toàn Hà Nội
+                    </Button>
+                  ) : null}
+                </Group>
+              </Stack>
+            </Alert>
+          ) : null}
+          <Box className={classes.mapSlot}>
+            <JobOpenMapDynamic
+              center={anchorZone}
+              radiusKm={Number(radiusKm) > 0 ? Number(radiusKm) : null}
+              items={items}
+              selectedJobId={activeItem?.job.id ?? null}
+              onSelectJob={(jobId) => setSelectedJobId(jobId)}
+              gpsPosition={gpsPosition}
+              locationSource={locationSource}
+              isLocating={isLocating}
+              locateRevision={locateRevision}
+              onLocateClick={() => requestLocation()}
+              onSwitchToAnchor={useAnchorZone}
+            />
+          </Box>
+        </Stack>
       </Grid.Col>
 
       <Grid.Col span={{ base: 12, md: 5 }}>
@@ -338,7 +436,9 @@ export function JobsMapView({
                     {formatVnd(activeItem.job.hourlyWageVnd)}/giờ
                   </Text>
                   <Text size="xs" c="dimmed" className="app-tabular" lineClamp={1}>
-                    • Cách {activeItem.distanceKm.toFixed(1)} km • {activeItem.company.address}
+                    {activeItem.distanceKm !== null
+                      ? `• Cách ${activeItem.distanceKm.toFixed(1)} km • ${activeItem.company.address}`
+                      : `• ${activeItem.company.address}`}
                   </Text>
                 </Group>
 
@@ -412,7 +512,11 @@ export function JobsMapView({
                     <Grid gap="sm">
                       <Grid.Col span={{ base: 12, sm: 4 }}>
                         <Select
-                          label="Bán kính quanh khu vực"
+                          label={
+                            locationSource === 'gps'
+                              ? 'Bán kính quanh vị trí hiện tại'
+                              : 'Bán kính quanh khu vực'
+                          }
                           value={radiusKm}
                           onChange={(v) => setRadiusKm(v ?? '0')}
                           data={[

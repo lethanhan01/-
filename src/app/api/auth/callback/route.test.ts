@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { HUST_UNIVERSITY_NAME } from '@/domain/constants';
+
+const TEST_UNIVERSITY = 'Đại học Bách khoa Hà Nội';
 
 vi.mock('server-only', () => ({}));
 
@@ -55,7 +56,7 @@ describe('GET /api/auth/callback', () => {
     mockGetOrCreateProfile.mockResolvedValue({
       id: '11111111-1111-4111-8111-111111111111',
       fullName: 'Nguyễn Minh Anh',
-      university: HUST_UNIVERSITY_NAME,
+      university: TEST_UNIVERSITY,
       major: 'Khoa học máy tính',
       yearLabel: 'Năm 3',
       phone: '0912345678',
@@ -103,7 +104,7 @@ describe('GET /api/auth/callback', () => {
     mockGetOrCreateProfile.mockResolvedValue({
       id: '11111111-1111-4111-8111-111111111111',
       fullName: 'Student',
-      university: HUST_UNIVERSITY_NAME,
+      university: TEST_UNIVERSITY,
       major: 'CNTT',
       yearLabel: 'Năm 2',
       phone: '',

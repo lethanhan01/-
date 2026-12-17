@@ -18,7 +18,10 @@ const mockState = vi.hoisted(() => ({
   zoomInCalls: 0,
   zoomOutCalls: 0,
   addSourceCalls: [] as Array<{ id: string; source: object }>,
+  sourcesById: new Map<string, { setData: ReturnType<typeof vi.fn> }>(),
   addLayerCalls: [] as Array<{ id: string; type: string }>,
+  addImageCalls: [] as Array<{ id: string; image: unknown }>,
+  addedImageIds: new Set<string>(),
   popupSetTextCalls: [] as string[],
   markers: [] as Array<{
     element?: HTMLElement;
@@ -27,7 +30,7 @@ const mockState = vi.hoisted(() => ({
     lngLat?: [number, number];
     removed: boolean;
   }>,
-  eventHandlers: {} as Record<string, Array<() => void>>,
+  eventHandlers: {} as Record<string, Array<(event?: unknown) => void>>,
   shouldThrowOnMapInit: false,
   isStyleLoaded: false,
 }));
@@ -43,17 +46,24 @@ vi.mock('@openmapvn/openmapvn-gl', () => {
 
     addControl = vi.fn();
 
-    on = vi.fn((event: string, handler: () => void) => {
+    on = vi.fn((event: string, handler: (payload?: unknown) => void) => {
       mockState.eventHandlers[event] ??= [];
       mockState.eventHandlers[event].push(handler);
     });
 
-    off = vi.fn((event: string, handler: () => void) => {
+    off = vi.fn((event: string, handler: (payload?: unknown) => void) => {
       if (mockState.eventHandlers[event]) {
         mockState.eventHandlers[event] = mockState.eventHandlers[event].filter(
           (fn) => fn !== handler
         );
       }
+    });
+
+    hasImage = vi.fn((id: string) => mockState.addedImageIds.has(id));
+
+    addImage = vi.fn((id: string, image: unknown) => {
+      mockState.addedImageIds.add(id);
+      mockState.addImageCalls.push({ id, image });
     });
 
     resize = vi.fn();
@@ -64,10 +74,11 @@ vi.mock('@openmapvn/openmapvn-gl', () => {
       mockState.setStyleCalls.push(style);
     });
 
-    getSource = vi.fn(() => undefined);
+    getSource = vi.fn((id: string) => mockState.sourcesById.get(id));
 
     addSource = vi.fn((id: string, source: object) => {
       mockState.addSourceCalls.push({ id, source });
+      mockState.sourcesById.set(id, { setData: vi.fn() });
     });
 
     addLayer = vi.fn((layer: { id: string; type: string }) => {
@@ -253,7 +264,10 @@ describe('JobOpenMap', () => {
     mockState.zoomInCalls = 0;
     mockState.zoomOutCalls = 0;
     mockState.addSourceCalls = [];
+    mockState.sourcesById = new Map();
     mockState.addLayerCalls = [];
+    mockState.addImageCalls = [];
+    mockState.addedImageIds = new Set<string>();
     mockState.popupSetTextCalls = [];
     mockState.markers = [];
     mockState.eventHandlers = {};
@@ -271,12 +285,17 @@ describe('JobOpenMap', () => {
     vi.unstubAllEnvs();
   });
 
-  it('centers in Hanoi even if passed a non-Hanoi center and renders distinct pin icons/anchors for job statuses and user location', () => {
+  it('uses exact DB center coordinates and renders distinct pin icons/anchors for job statuses and user location', () => {
     const items = buildSampleItems();
 
     const { container } = render(
       <JobOpenMap
-        center={{ id: 'zone-dhqg', label: 'TP.HCM cũ', lat: 10.87, lng: 106.8031 }}
+        center={{
+          id: 'zone-bach-khoa-hn',
+          label: 'ĐH Bách khoa Hà Nội',
+          lat: 21.0056,
+          lng: 105.8431,
+        }}
         radiusKm={5}
         items={items}
         selectedJobId={null}
@@ -293,10 +312,10 @@ describe('JobOpenMap', () => {
     }
 
     const userMarker = mockState.markers.find(
-      (m) => m.element?.getAttribute('aria-label') === 'Vị trí hiện tại của bạn'
+      (m) => m.element?.getAttribute('aria-label') === 'Vị trí khu vực neo'
     );
     expect(userMarker?.anchor).toBe('bottom');
-    expect(userMarker?.element?.querySelector('[data-kind="user"] svg')).not.toBeNull();
+    expect(userMarker?.element?.querySelector('[data-kind="user-anchor"] svg')).not.toBeNull();
 
     const jobMarkers = mockState.markers.filter((m) => m.element?.dataset.status);
     expect(jobMarkers.map((m) => m.element?.dataset.status)).toEqual(['new', 'urgent']);
@@ -310,7 +329,7 @@ describe('JobOpenMap', () => {
     expect(compactLegendPins.map((el) => el.getAttribute('data-kind'))).toEqual([
       'new',
       'urgent',
-      'user',
+      'user-anchor',
     ]);
     for (const pin of compactLegendPins) {
       expect(pin.querySelector('svg')).not.toBeNull();
@@ -320,7 +339,60 @@ describe('JobOpenMap', () => {
     expect(screen.getByText('Tuyển gấp')).toBeInTheDocument();
     expect(screen.queryByText('Đã cập nhật')).not.toBeInTheDocument();
     expect(screen.queryByText('Sắp hết hạn')).not.toBeInTheDocument();
-    expect(screen.getByText('Vị trí của bạn')).toBeInTheDocument();
+    expect(screen.getByText('Khu vực neo')).toBeInTheDocument();
+    expect(screen.getByText(/ĐH Bách khoa Hà Nội/i)).toBeInTheDocument();
+  });
+
+  it('renders empty-state without hardcoded coordinates when center is null and mounts job markers when GPS activates', async () => {
+    const user = userEvent.setup();
+    const onLocateClick = vi.fn();
+    const items = buildSampleItems();
+
+    const { rerender } = render(
+      <JobOpenMap
+        center={null}
+        radiusKm={5}
+        items={items}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+        locationSource="anchor"
+        gpsPosition={null}
+        onLocateClick={onLocateClick}
+      />
+    );
+
+    expect(mockState.mapInitOptions).toHaveLength(0);
+    expect(
+      screen.getByText(/Chưa có dữ liệu Khu vực neo trong cơ sở dữ liệu/i)
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Dùng vị trí hiện tại/i }));
+    expect(onLocateClick).toHaveBeenCalledTimes(1);
+
+    // Rerender with GPS active and the exact same items reference
+    rerender(
+      <JobOpenMap
+        center={null}
+        radiusKm={5}
+        items={items}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+        locationSource="gps"
+        gpsPosition={{
+          lat: 21.0056,
+          lng: 105.8431,
+          accuracyMeters: 50,
+          capturedAt: '2026-04-06T08:00:00.000Z',
+        }}
+        locateRevision={1}
+        onLocateClick={onLocateClick}
+      />
+    );
+
+    expect(mockState.mapInitOptions).toHaveLength(1);
+    expect(mockState.mapInitOptions[0]?.center).toEqual([105.8431, 21.0056]);
+    const jobMarkers = mockState.markers.filter((m) => m.element?.dataset.status);
+    expect(jobMarkers).toHaveLength(items.length);
   });
 
   it('calls onSelectJob, preserves marker DOM elements on selection change, and pans map', async () => {
@@ -381,65 +453,203 @@ describe('JobOpenMap', () => {
     expect(mockState.panToCalls).toContainEqual([items[1].company.lng, items[1].company.lat]);
   });
 
-  it('keeps user pin fixed at zone center on mount and updates to GPS when clicking the recenter button', async () => {
+  it('renders controlled GPS pulsing marker, accuracy circle on style.load, flyTo transitions, and 1-click switcher callbacks', async () => {
     const user = userEvent.setup();
     const items = buildSampleItems();
+    const onLocateClick = vi.fn();
+    const onSwitchToAnchor = vi.fn();
+    const hustCenter = {
+      id: 'zone-bach-khoa-hn',
+      label: 'ĐH Bách khoa Hà Nội',
+      lat: 21.0056,
+      lng: 105.8431,
+    };
 
-    Object.defineProperty(navigator, 'geolocation', {
-      configurable: true,
-      value: {
-        getCurrentPosition: vi.fn((success: PositionCallback) => {
-          success({
-            coords: {
-              latitude: 21.0285,
-              longitude: 105.8542,
-              accuracy: 10,
-              altitude: null,
-              altitudeAccuracy: null,
-              heading: null,
-              speed: null,
-              toJSON: () => ({}),
-            },
-            timestamp: Date.now(),
-            toJSON: () => ({}),
-          });
-        }),
-      },
-    });
-
-    render(
+    const { rerender } = render(
       <JobOpenMap
-        center={{
-          id: 'zone-bach-khoa-hn',
-          label: 'ĐH Bách khoa Hà Nội',
-          lat: 21.0056,
-          lng: 105.8431,
-        }}
-        radiusKm={null}
+        center={hustCenter}
+        radiusKm={5}
         items={items}
         selectedJobId={null}
         onSelectJob={vi.fn()}
+        locationSource="anchor"
+        gpsPosition={null}
+        isLocating={false}
+        locateRevision={0}
+        onLocateClick={onLocateClick}
+        onSwitchToAnchor={onSwitchToAnchor}
       />
     );
 
-    const initialUserMarkers = mockState.markers.filter(
-      (m) => m.element?.getAttribute('aria-label') === 'Vị trí hiện tại của bạn'
+    const initialAnchorMarker = mockState.markers.find(
+      (m) => m.element?.getAttribute('aria-label') === 'Vị trí khu vực neo'
     );
-    expect(initialUserMarkers.at(-1)?.lngLat).toEqual([105.8431, 21.0056]);
+    expect(initialAnchorMarker?.lngLat).toEqual([105.8431, 21.0056]);
 
     await user.click(screen.getByRole('button', { name: /Phóng to bản đồ/i }));
     await user.click(screen.getByRole('button', { name: /Thu nhỏ bản đồ/i }));
     expect(mockState.zoomInCalls).toBe(1);
     expect(mockState.zoomOutCalls).toBe(1);
 
-    await user.click(screen.getByRole('button', { name: /Quay về vị trí hiện tại/i }));
-    const updatedUserMarkers = mockState.markers.filter(
-      (m) => m.element?.getAttribute('aria-label') === 'Vị trí hiện tại của bạn'
+    await user.click(screen.getByRole('button', { name: /Định vị vị trí hiện tại/i }));
+    expect(onLocateClick).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: /Dùng vị trí hiện tại/i }));
+    expect(onLocateClick).toHaveBeenCalledTimes(2);
+
+    // Transition to GPS mode with 45m accuracy
+    rerender(
+      <JobOpenMap
+        center={hustCenter}
+        radiusKm={5}
+        items={items}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+        locationSource="gps"
+        gpsPosition={{
+          lat: 21.0285,
+          lng: 105.8542,
+          accuracyMeters: 45,
+          capturedAt: '2026-12-17T10:00:00.000Z',
+        }}
+        isLocating={false}
+        locateRevision={1}
+        onLocateClick={onLocateClick}
+        onSwitchToAnchor={onSwitchToAnchor}
+      />
     );
-    expect(updatedUserMarkers.at(-1)?.lngLat).toEqual([105.8542, 21.0285]);
+
+    const gpsMarkers = mockState.markers.filter(
+      (m) => !m.removed && m.element?.getAttribute('aria-label') === 'Vị trí hiện tại của bạn (GPS)'
+    );
+    expect(gpsMarkers.at(-1)?.lngLat).toEqual([105.8542, 21.0285]);
+    expect(gpsMarkers.at(-1)?.anchor).toBe('center');
+    expect(gpsMarkers.at(-1)?.element?.querySelector('[data-kind="user-gps"] svg')).not.toBeNull();
     expect(mockState.flyToCalls).toContainEqual(
       expect.objectContaining({ center: [105.8542, 21.0285] })
     );
+    expect(screen.getByText(/Vị trí hiện tại \(±45 m\)/i)).toBeInTheDocument();
+
+    // Clicking locate button while already in GPS mode refreshes location
+    await user.click(screen.getByRole('button', { name: /Cập nhật vị trí hiện tại/i }));
+    expect(onLocateClick).toHaveBeenCalledTimes(3);
+
+    // Style load syncs both radius overlay and GPS accuracy overlay
+    mockState.isStyleLoaded = true;
+    act(() => {
+      for (const handler of mockState.eventHandlers['style.load'] ?? []) {
+        handler();
+      }
+    });
+    expect(mockState.addSourceCalls.map((s) => s.id)).toEqual(
+      expect.arrayContaining(['job-radius-source', 'user-accuracy-source'])
+    );
+    expect(mockState.addLayerCalls.map((l) => l.id)).toEqual(
+      expect.arrayContaining([
+        'job-radius-fill',
+        'job-radius-line',
+        'user-accuracy-fill',
+        'user-accuracy-line',
+      ])
+    );
+
+    // 1-click switcher back to anchor zone
+    await user.click(screen.getByRole('button', { name: /Dùng khu vực neo/i }));
+    expect(onSwitchToAnchor).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <JobOpenMap
+        center={hustCenter}
+        radiusKm={5}
+        items={items}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+        locationSource="anchor"
+        gpsPosition={{
+          lat: 21.0285,
+          lng: 105.8542,
+          accuracyMeters: 45,
+          capturedAt: '2026-12-17T10:00:00.000Z',
+        }}
+        isLocating={false}
+        locateRevision={1}
+        onLocateClick={onLocateClick}
+        onSwitchToAnchor={onSwitchToAnchor}
+      />
+    );
+
+    expect(mockState.flyToCalls).toContainEqual(
+      expect.objectContaining({ center: [105.8431, 21.0056] })
+    );
+    expect(mockState.sourcesById.get('user-accuracy-source')?.setData).toHaveBeenCalledWith({
+      type: 'FeatureCollection',
+      features: [],
+    });
+  });
+
+  it('omits accuracy circle when accuracyMeters is out of [20, 2000] bounds or null', () => {
+    const items = buildSampleItems();
+    const hustCenter = {
+      id: 'zone-bach-khoa-hn',
+      label: 'ĐH Bách khoa Hà Nội',
+      lat: 21.0056,
+      lng: 105.8431,
+    };
+
+    mockState.isStyleLoaded = true;
+    const { rerender } = render(
+      <JobOpenMap
+        center={hustCenter}
+        radiusKm={5}
+        items={items}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+        locationSource="gps"
+        gpsPosition={{
+          lat: 21.0285,
+          lng: 105.8542,
+          accuracyMeters: 15,
+          capturedAt: '2026-12-17T10:00:00.000Z',
+        }}
+      />
+    );
+    expect(mockState.sourcesById.has('user-accuracy-source')).toBe(false);
+
+    rerender(
+      <JobOpenMap
+        center={hustCenter}
+        radiusKm={5}
+        items={items}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+        locationSource="gps"
+        gpsPosition={{
+          lat: 21.0285,
+          lng: 105.8542,
+          accuracyMeters: 2500,
+          capturedAt: '2026-12-17T10:00:00.000Z',
+        }}
+      />
+    );
+    expect(mockState.sourcesById.has('user-accuracy-source')).toBe(false);
+
+    rerender(
+      <JobOpenMap
+        center={hustCenter}
+        radiusKm={5}
+        items={items}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+        locationSource="gps"
+        gpsPosition={{
+          lat: 21.0285,
+          lng: 105.8542,
+          accuracyMeters: null,
+          capturedAt: '2026-12-17T10:00:00.000Z',
+        }}
+      />
+    );
+    expect(mockState.sourcesById.has('user-accuracy-source')).toBe(false);
   });
 
   it('uses OpenMapVN night-v1 style when API key is set and computed color scheme is dark', () => {
@@ -573,8 +783,50 @@ describe('JobOpenMap', () => {
 
     expect(screen.getByText(/Bản đồ ghim việc làm quanh ĐH Bách khoa Hà Nội/i)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(items[1].company.name, 'i'))).toBeInTheDocument();
-    expect(screen.getByText('Vị trí của bạn')).toBeInTheDocument();
+    expect(screen.getByText('Khu vực neo')).toBeInTheDocument();
     expect(screen.getByText('Đang tuyển')).toBeInTheDocument();
     expect(screen.getByText('Tuyển gấp')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Dùng vị trí hiện tại/i })).toBeInTheDocument();
+  });
+
+  it('registers a transparent placeholder once on styleimagemissing and cleans up listener on unmount', () => {
+    const items = buildSampleItems();
+
+    const { unmount } = render(
+      <JobOpenMap
+        center={{
+          id: 'zone-bach-khoa-hn',
+          label: 'ĐH Bách khoa Hà Nội',
+          lat: 21.0056,
+          lng: 105.8431,
+        }}
+        radiusKm={5}
+        items={items}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+      />
+    );
+
+    const handlers = mockState.eventHandlers.styleimagemissing ?? [];
+    expect(handlers.length).toBeGreaterThan(0);
+
+    act(() => {
+      for (const handler of handlers) {
+        handler({ id: '' });
+        handler({ id: 'road_6' });
+        handler({ id: 'road_6' });
+      }
+    });
+
+    expect(mockState.addImageCalls).toHaveLength(1);
+    expect(mockState.addImageCalls[0]?.id).toBe('road_6');
+    expect(mockState.addImageCalls[0]?.image).toEqual({
+      width: 1,
+      height: 1,
+      data: new Uint8Array(4),
+    });
+
+    unmount();
+    expect(mockState.eventHandlers.styleimagemissing ?? []).toHaveLength(0);
   });
 });

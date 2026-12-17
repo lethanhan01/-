@@ -1,12 +1,18 @@
 import 'server-only';
 
 import { and, asc, desc, eq, gt, inArray, type SQL } from 'drizzle-orm';
-import { HUST_UNIVERSITY_NAME } from '@/domain/constants';
 import { computePostOverallRating } from '@/domain/jobLogic';
 import { uuidSchema } from '@/domain/schemas';
-import type { CommunityPost, Company, CriteriaRatings, PostComment } from '@/domain/types';
+import type {
+  CommunityPost,
+  Company,
+  CriteriaRatings,
+  PostComment,
+  StudentAnchorZone,
+} from '@/domain/types';
 import { type AppDatabase, getDb } from '@/server/db';
 import {
+  anchorZones,
   communityPosts,
   companies,
   companyPhotos,
@@ -98,7 +104,9 @@ function extractCriteriaRatings(
   if (
     row.ratingSalaryTransparency === null ||
     row.ratingEnvironment === null ||
-    row.ratingScheduleFlexibility === null
+    row.ratingScheduleFlexibility === null ||
+    row.ratingBenefits === null ||
+    row.ratingJobQuality === null
   ) {
     return undefined;
   }
@@ -107,8 +115,8 @@ function extractCriteriaRatings(
     salaryTransparency: row.ratingSalaryTransparency,
     environment: row.ratingEnvironment,
     scheduleFlexibility: row.ratingScheduleFlexibility,
-    ...(row.ratingBenefits !== null ? { benefits: row.ratingBenefits } : {}),
-    ...(row.ratingJobQuality !== null ? { jobQuality: row.ratingJobQuality } : {}),
+    benefits: row.ratingBenefits,
+    jobQuality: row.ratingJobQuality,
   };
 }
 
@@ -171,7 +179,7 @@ async function queryHydratedCommunityPosts(
     const mapped: PostComment = {
       id: comment.id,
       authorName: comment.authorName ?? 'Sinh viên',
-      authorUniversity: comment.authorUniversity ?? HUST_UNIVERSITY_NAME,
+      authorUniversity: comment.authorUniversity ?? 'Chưa cập nhật',
       content: comment.content,
       createdAt: comment.createdAt.toISOString(),
     };
@@ -194,7 +202,7 @@ async function queryHydratedCommunityPosts(
       ...(post.companyId ? { companyId: post.companyId } : {}),
       authorId: post.authorId,
       authorName: authorName ?? 'Sinh viên',
-      authorUniversity: authorUniversity ?? HUST_UNIVERSITY_NAME,
+      authorUniversity: authorUniversity ?? 'Chưa cập nhật',
       authorReputationPoints: authorReputationPoints ?? 0,
       verifiedWorker: post.verifiedWorker,
       interviewedOnly: post.interviewedOnly,
@@ -233,6 +241,7 @@ export async function getCommunityFeed(
 ): Promise<{
   posts: CommunityPost[];
   companies: Company[];
+  anchorZones: StudentAnchorZone[];
   jobIdByCompanyId: Record<string, string>;
 }> {
   const validCompanyId =
@@ -241,7 +250,7 @@ export async function getCommunityFeed(
   const db = getDb();
   const now = new Date();
 
-  const [posts, allCompanies, activeJobs] = await Promise.all([
+  const [posts, allCompanies, activeJobs, anchorZoneRows] = await Promise.all([
     queryHydratedCommunityPosts(
       userId,
       validCompanyId ? eq(communityPosts.companyId, validCompanyId) : undefined
@@ -256,6 +265,7 @@ export async function getCommunityFeed(
       .from(jobListings)
       .where(gt(jobListings.expiresAt, now))
       .orderBy(desc(jobListings.updatedAt)),
+    db.select().from(anchorZones).orderBy(asc(anchorZones.label)),
   ]);
 
   const jobIdByCompanyId: Record<string, string> = {};
@@ -268,6 +278,12 @@ export async function getCommunityFeed(
   return {
     posts,
     companies: allCompanies,
+    anchorZones: anchorZoneRows.map((row) => ({
+      id: row.id,
+      label: row.label,
+      lat: row.lat,
+      lng: row.lng,
+    })),
     jobIdByCompanyId,
   };
 }
@@ -307,6 +323,7 @@ export async function recomputeCompanyTrustScore(
     await tx
       .update(companies)
       .set({
+        trustScore: 0,
         reviewCount: 0,
         updatedAt: new Date(),
       })

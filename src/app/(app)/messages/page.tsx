@@ -1,5 +1,6 @@
 import { uuidSchema } from '@/domain/schemas';
 import { MessagesView } from '@/features/messages/MessagesView';
+import { formatDateVi } from '@/lib/format';
 import { requireOnboardedUser } from '@/server/dal/auth';
 import { getCommunityFeed } from '@/server/dal/community';
 import { getThreadsForUser } from '@/server/dal/messages';
@@ -24,6 +25,8 @@ export default async function MessagesPage({ searchParams }: Readonly<MessagesPa
     getCommunityFeed(user.id),
   ]);
 
+  const initialTodayDateStr = formatDateVi(new Date());
+
   return (
     <MessagesView
       profile={profile}
@@ -32,6 +35,7 @@ export default async function MessagesPage({ searchParams }: Readonly<MessagesPa
       posts={communityData.posts}
       contextJobIdByCompanyId={threadsData.contextJobIdByCompanyId}
       initialThreadId={parseOptionalUuid(params.threadId)}
+      initialTodayDateStr={initialTodayDateStr}
     />
   );
 }

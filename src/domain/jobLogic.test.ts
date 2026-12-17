@@ -6,6 +6,7 @@ import {
   computePostOverallRating,
   deduplicateAndFilterJobs,
   haversineDistanceKm,
+  isWithinHanoiBounds,
   syncCompaniesWithPosts,
 } from './jobLogic';
 import type { BusyScheduleMap, CommunityPost, Company, JobShift, RawJobListing } from './types';
@@ -193,6 +194,14 @@ describe('jobLogic', () => {
     expect(km).toBeLessThan(3.2);
   });
 
+  it('checks whether coordinates fall within Hanoi bounds', () => {
+    expect(isWithinHanoiBounds(21.0056, 105.8431)).toBe(true);
+    expect(isWithinHanoiBounds(20.5, 105.2)).toBe(true);
+    expect(isWithinHanoiBounds(21.5, 106.2)).toBe(true);
+    expect(isWithinHanoiBounds(10.7769, 106.7009)).toBe(false);
+    expect(isWithinHanoiBounds(Number.NaN, 105.8431)).toBe(false);
+  });
+
   it('computes overall post rating, company stats, and syncs companies with posts', () => {
     expect(
       computePostOverallRating({
@@ -248,6 +257,7 @@ describe('jobLogic', () => {
         authorName: 'Nguyễn Văn A',
         authorUniversity: 'Đại học Bách khoa Hà Nội',
         verifiedWorker: true,
+        interviewedOnly: false,
         title: 'Môi trường ổn định',
         content: 'Lương minh bạch, quản lý hỗ trợ đổi ca thi.',
         criteriaRatings: {
@@ -270,6 +280,7 @@ describe('jobLogic', () => {
         authorName: 'Trần Thị B',
         authorUniversity: 'Đại học Bách khoa Hà Nội',
         verifiedWorker: true,
+        interviewedOnly: false,
         title: 'Ca tối hơi đông cuối tuần',
         content: 'Nhìn chung lương đúng hẹn nhưng cuối tuần khá bận.',
         criteriaRatings: {
@@ -292,6 +303,7 @@ describe('jobLogic', () => {
         authorName: 'Lê Văn C',
         authorUniversity: 'Đại học Bách khoa Hà Nội',
         verifiedWorker: false,
+        interviewedOnly: false,
         title: 'Có hỗ trợ gửi xe không?',
         content: 'Mình muốn hỏi gửi xe nhân viên có miễn phí không?',
         evidenceImages: [],

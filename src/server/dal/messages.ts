@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { and, asc, desc, eq, gt, inArray, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { uuidSchema } from '@/domain/schemas';
 import type { ChatMessage, ChatThread } from '@/domain/types';
 import { getDb } from '@/server/db';
@@ -77,6 +77,31 @@ function mapChatMessageRow(row: ChatMessageRow, viewerUserId: string): ChatMessa
     sentAt: row.sentAt.toISOString(),
     ...(row.profileCardSnapshot ? { profileCard: row.profileCardSnapshot } : {}),
   };
+}
+
+export async function getUnreadMessagesCount(userId: string): Promise<number> {
+  if (!uuidSchema.safeParse(userId).success) {
+    return 0;
+  }
+
+  const db = getDb();
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(chatMessages)
+    .innerJoin(chatThreads, eq(chatMessages.threadId, chatThreads.id))
+    .leftJoin(
+      chatThreadReads,
+      and(eq(chatThreadReads.threadId, chatThreads.id), eq(chatThreadReads.userId, userId))
+    )
+    .where(
+      and(
+        or(eq(chatThreads.participantAId, userId), eq(chatThreads.participantBId, userId)),
+        ne(chatMessages.senderId, userId),
+        or(isNull(chatThreadReads.lastReadAt), gt(chatMessages.sentAt, chatThreadReads.lastReadAt))
+      )
+    );
+
+  return Number(row?.count ?? 0);
 }
 
 export async function getThreadsForUser(userId: string): Promise<{

@@ -29,6 +29,15 @@ export interface StudentAnchorZone {
   lng: number;
 }
 
+export interface ClientGeoPosition {
+  lat: number;
+  lng: number;
+  accuracyMeters: number | null;
+  capturedAt: string;
+}
+
+export type LocationSource = 'anchor' | 'gps';
+
 export interface StudentProfile {
   id: string;
   fullName: string;
@@ -41,7 +50,7 @@ export interface StudentProfile {
   bio: string;
   reputationPoints: number;
   verifiedStudent: boolean;
-  anchorZoneId: string;
+  anchorZoneId: string | null;
   scheduleSetupCompleted: boolean;
 }
 
@@ -127,7 +136,7 @@ export interface CanonicalJob extends RawJobListing {
 export interface MapJobItem {
   job: CanonicalJob;
   company: Company;
-  distanceKm: number;
+  distanceKm: number | null;
   matchPercent: number;
 }
 
@@ -142,8 +151,8 @@ export interface CriteriaRatings {
   salaryTransparency: number;
   environment: number;
   scheduleFlexibility: number;
-  benefits?: number;
-  jobQuality?: number;
+  benefits: number;
+  jobQuality: number;
 }
 
 export interface PostComment {
@@ -163,7 +172,7 @@ export interface CommunityPost {
   authorUniversity: string;
   authorReputationPoints?: number;
   verifiedWorker: boolean;
-  interviewedOnly?: boolean;
+  interviewedOnly: boolean;
   title: string;
   content: string;
   criteriaRatings?: CriteriaRatings;

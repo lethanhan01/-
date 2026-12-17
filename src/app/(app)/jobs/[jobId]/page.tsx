@@ -29,6 +29,7 @@ export default async function JobDetailPage({ params }: Readonly<JobDetailPagePr
       companyPosts={detail.companyPosts}
       existingApplication={detail.existingApplication}
       allCompanies={detail.allCompanies}
+      anchorZones={detail.anchorZones}
     />
   );
 }

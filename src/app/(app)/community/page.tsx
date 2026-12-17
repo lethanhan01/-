@@ -24,6 +24,7 @@ export default async function CommunityPage({ searchParams }: Readonly<Community
       profile={profile}
       initialPosts={feed.posts}
       companies={feed.companies}
+      anchorZones={feed.anchorZones}
       jobIdByCompanyId={feed.jobIdByCompanyId}
       initialCompose={params.compose}
       initialCompanyId={parseOptionalUuid(params.companyId)}

@@ -151,7 +151,6 @@ export function ScheduleSetupView({ profile, initialBusySchedule }: ScheduleSetu
         color: 'success',
       });
       router.replace(result.data.redirectTo);
-      router.refresh();
     } catch {
       const fallbackMessage = 'Không thể lưu lịch học. Vui lòng thử lại.';
       setSubmitError(fallbackMessage);

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { Suspense, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -12,9 +12,7 @@ import {
   IconLogout,
   IconMapPin,
   IconMessageCircle,
-  IconMoon,
   IconShieldCheck,
-  IconSun,
   IconUser,
   IconUsers,
 } from '@tabler/icons-react';
@@ -32,7 +30,6 @@ import {
   Text,
   Tooltip,
   UnstyledButton,
-  useMantineColorScheme,
 } from '@mantine/core';
 import { useLocalStorage } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
@@ -40,6 +37,7 @@ import { REPUTATION_TOOLTIP } from '@/domain/jobLogic';
 import type { StudentProfile } from '@/domain/types';
 import { signOutAction } from '@/server/actions/auth';
 import classes from './AppLayout.module.css';
+import { ColorSchemeToggle } from './ColorSchemeToggle';
 
 export interface AppLayoutProps {
   profile: StudentProfile;
@@ -89,11 +87,37 @@ function resolveProfileTab(pathname: string, tabParam: string | null): string | 
   return tabParam || 'profile';
 }
 
+function ProfileMenuItemsStatic({ currentProfileTab }: { currentProfileTab: string | null }) {
+  return (
+    <>
+      {PROFILE_MENU_ITEMS.map(({ tab, href, label, icon: ItemIcon }) => {
+        const isActiveTab = currentProfileTab === tab;
+        return (
+          <Menu.Item
+            key={tab}
+            component={Link}
+            href={href}
+            leftSection={<ItemIcon size={15} />}
+            c={isActiveTab ? 'brand' : undefined}
+            fw={isActiveTab ? 600 : undefined}
+          >
+            {label}
+          </Menu.Item>
+        );
+      })}
+    </>
+  );
+}
+
+function ProfileMenuItems({ pathname }: { pathname: string }) {
+  const searchParams = useSearchParams();
+  const currentProfileTab = resolveProfileTab(pathname, searchParams?.get('tab') ?? null);
+  return <ProfileMenuItemsStatic currentProfileTab={currentProfileTab} />;
+}
+
 export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<AppLayoutProps>) {
   const pathname = usePathname() ?? '/';
-  const searchParams = useSearchParams();
   const router = useRouter();
-  const { colorScheme, toggleColorScheme } = useMantineColorScheme();
   const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>({
     key: 'svjob_sidebar_collapsed_v1',
     defaultValue: false,
@@ -103,8 +127,6 @@ export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<A
   const displayName = profile.fullName;
   const displayUniversity = profile.university;
   const avatarInitial = displayName.trim().slice(0, 1).toUpperCase() || 'U';
-  const currentProfileTab = resolveProfileTab(pathname, searchParams?.get('tab') ?? null);
-  const isDark = colorScheme === 'dark';
 
   const handleLogout = async () => {
     if (isSigningOut) {
@@ -122,7 +144,6 @@ export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<A
         return;
       }
       router.replace('/login');
-      router.refresh();
     } catch {
       notifications.show({
         title: 'Đăng xuất thất bại',
@@ -170,16 +191,7 @@ export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<A
           </Group>
 
           <Group gap="xs" wrap="nowrap">
-            <Tooltip label={isDark ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối'}>
-              <ActionIcon
-                variant="default"
-                size="md"
-                aria-label="Đổi chế độ màu sáng tối"
-                onClick={() => toggleColorScheme()}
-              >
-                {isDark ? <IconSun size={17} /> : <IconMoon size={17} />}
-              </ActionIcon>
-            </Tooltip>
+            <ColorSchemeToggle />
 
             <Menu position="bottom-end" width={250} shadow="md">
               <Menu.Target>
@@ -225,21 +237,9 @@ export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<A
 
                 <Menu.Divider />
 
-                {PROFILE_MENU_ITEMS.map(({ tab, href, label, icon: ItemIcon }) => {
-                  const isActiveTab = currentProfileTab === tab;
-                  return (
-                    <Menu.Item
-                      key={tab}
-                      component={Link}
-                      href={href}
-                      leftSection={<ItemIcon size={15} />}
-                      c={isActiveTab ? 'brand' : undefined}
-                      fw={isActiveTab ? 600 : undefined}
-                    >
-                      {label}
-                    </Menu.Item>
-                  );
-                })}
+                <Suspense fallback={<ProfileMenuItemsStatic currentProfileTab={null} />}>
+                  <ProfileMenuItems pathname={pathname} />
+                </Suspense>
 
                 <Menu.Divider />
 

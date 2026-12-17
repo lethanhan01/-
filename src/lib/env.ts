@@ -2,12 +2,12 @@ import { z } from 'zod';
 
 const publicEnvSchema = z.object({
   supabaseUrl: z
-    .string({ required_error: 'NEXT_PUBLIC_SUPABASE_URL is required' })
+    .string({ error: 'NEXT_PUBLIC_SUPABASE_URL is required' })
     .trim()
     .url('NEXT_PUBLIC_SUPABASE_URL must be a valid URL'),
   supabasePublishableKey: z
     .string({
-      required_error:
+      error:
         'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (or fallback NEXT_PUBLIC_SUPABASE_ANON_KEY) is required',
     })
     .trim()
@@ -20,7 +20,7 @@ const publicEnvSchema = z.object({
 
 const serverEnvSchema = z.object({
   databaseUrl: z
-    .string({ required_error: 'DATABASE_URL is required' })
+    .string({ error: 'DATABASE_URL is required' })
     .trim()
     .min(1, 'DATABASE_URL is required')
     .refine(

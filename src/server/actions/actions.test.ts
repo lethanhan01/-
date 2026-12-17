@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { HUST_UNIVERSITY_NAME } from '@/domain/constants';
 import type { StudentProfile } from '@/domain/types';
+
+const TEST_UNIVERSITY = 'Đại học Bách khoa Hà Nội';
 
 vi.mock('server-only', () => ({}));
 
@@ -102,7 +103,7 @@ const BASE_USER = {
 const BASE_PROFILE: StudentProfile = {
   id: USER_ID,
   fullName: 'Nguyễn Minh Anh',
-  university: HUST_UNIVERSITY_NAME,
+  university: TEST_UNIVERSITY,
   major: 'Khoa học Máy tính',
   yearLabel: 'Năm 3',
   phone: '0912345678',
@@ -224,12 +225,12 @@ describe('Server Actions', () => {
   });
 
   describe('auth actions', () => {
-    it('signUpAction forces HUST university and returns requiresEmailConfirmation=true when session is null', async () => {
+    it('signUpAction stores user-provided university and returns requiresEmailConfirmation=true when session is null', async () => {
       mockSignUp.mockResolvedValue({
         data: {
           user: {
             id: USER_ID,
-            email: 'newstudent@sis.hust.edu.vn',
+            email: 'newstudent@neu.edu.vn',
             email_confirmed_at: null,
             user_metadata: {},
           },
@@ -239,23 +240,23 @@ describe('Server Actions', () => {
       });
 
       const result = await signUpAction({
-        email: 'newstudent@sis.hust.edu.vn',
+        email: 'newstudent@neu.edu.vn',
         password: 'password123',
         fullName: 'Lê Hoàng Nam',
+        university: 'Đại học Kinh tế Quốc dân',
         major: 'Kỹ thuật Máy tính',
         yearLabel: 'Năm 2',
         phone: '0988777666',
-        university: 'Trường Khác',
-      } as Parameters<typeof signUpAction>[0]);
+      });
 
       expect(mockSignUp).toHaveBeenCalledWith(
         expect.objectContaining({
-          email: 'newstudent@sis.hust.edu.vn',
+          email: 'newstudent@neu.edu.vn',
           password: 'password123',
           options: expect.objectContaining({
             data: expect.objectContaining({
               fullName: 'Lê Hoàng Nam',
-              university: HUST_UNIVERSITY_NAME,
+              university: 'Đại học Kinh tế Quốc dân',
               major: 'Kỹ thuật Máy tính',
               yearLabel: 'Năm 2',
               phone: '0988777666',
@@ -289,6 +290,7 @@ describe('Server Actions', () => {
         email: 'instant@sis.hust.edu.vn',
         password: 'password123',
         fullName: 'Phạm Thu Hà',
+        university: TEST_UNIVERSITY,
         major: 'An toàn thông tin',
         yearLabel: 'Năm 3',
         phone: '0911222333',
@@ -577,8 +579,18 @@ describe('Server Actions', () => {
   });
 
   describe('jobs actions', () => {
-    it('shareTrustedJobAction creates company, job, shifts, editHistory and awards +15 rep', async () => {
+    it('shareTrustedJobAction resolves zone from DB, creates unverified company with trustScore=0, and awards +15 rep', async () => {
       const { db, insertedRecords, updatedRecords } = createMockDb({
+        selectQueue: [
+          [
+            {
+              id: 'zone-bach-khoa-hn',
+              label: 'Đại học Bách khoa Hà Nội',
+              lat: 21.0056,
+              lng: 105.8431,
+            },
+          ],
+        ],
         insertQueue: [[{ id: COMPANY_ID }], [{ id: JOB_ID }], [], []],
       });
       mockGetDb.mockReturnValue(db);
@@ -587,9 +599,7 @@ describe('Server Actions', () => {
         newCompanyName: 'Quán Cà Phê Bách Khoa',
         newCompanyCategory: 'F&B / Cà phê',
         address: '15 Tạ Quang Bửu, Hai Bà Trưng, Hà Nội',
-        district: 'Hai Bà Trưng',
-        lat: 21.0063,
-        lng: 105.8461,
+        zoneId: 'zone-bach-khoa-hn',
         title: 'Nhân viên pha chế ca tối',
         hourlyWageVnd: 28000,
         payCycle: 'Trả theo tháng',
@@ -602,6 +612,15 @@ describe('Server Actions', () => {
       expect(db.transaction).toHaveBeenCalledTimes(1);
       // 4 inserts: company, job_listings, job_shifts, job_edit_history
       expect(insertedRecords).toHaveLength(4);
+      expect(insertedRecords[0].values).toMatchObject({
+        name: 'Quán Cà Phê Bách Khoa',
+        district: 'Đại học Bách khoa Hà Nội',
+        lat: 21.0056,
+        lng: 105.8431,
+        trustScore: 0,
+        reviewCount: 0,
+        mapVerified: false,
+      });
       expect(insertedRecords[1].values).toMatchObject({
         companyId: COMPANY_ID,
         createdBy: USER_ID,
@@ -610,6 +629,19 @@ describe('Server Actions', () => {
       expect(Array.isArray(insertedRecords[2].values)).toBe(true);
       expect((insertedRecords[2].values as unknown[]).length).toBe(2);
       expect(updatedRecords).toHaveLength(1);
+
+      const missingZoneDb = createMockDb({ selectQueue: [[]] });
+      mockGetDb.mockReturnValue(missingZoneDb.db);
+      const missingZoneResult = await shareTrustedJobAction({
+        newCompanyName: 'Quán Mới',
+        address: '15 Tạ Quang Bửu',
+        zoneId: 'zone-khong-ton-tai',
+        title: 'Nhân viên phục vụ',
+        hourlyWageVnd: 28000,
+        shiftPeriods: ['evening'],
+        description: 'Mô tả công việc đầy đủ tối thiểu mười ký tự.',
+      });
+      expect(missingZoneResult.ok).toBe(false);
     });
 
     it('submitApplicationAction rejects unowned attachmentPath and accepts owned valid application', async () => {
@@ -620,6 +652,7 @@ describe('Server Actions', () => {
         jobId: JOB_ID,
         selectedShiftIds: [SHIFT_ID],
         applicantName: 'Nguyễn Minh Anh',
+        university: 'Đại học Kinh tế Quốc dân',
         phone: '0912345678',
         email: 'minhanh@sis.hust.edu.vn',
         introNote: 'Em có thể làm ca tối.',
@@ -646,6 +679,7 @@ describe('Server Actions', () => {
         jobId: JOB_ID,
         selectedShiftIds: [SHIFT_ID],
         applicantName: 'Nguyễn Minh Anh',
+        university: 'Đại học Kinh tế Quốc dân',
         phone: '0912345678',
         email: 'minhanh@sis.hust.edu.vn',
         introNote: 'Em có thể làm ca tối.',
@@ -659,6 +693,7 @@ describe('Server Actions', () => {
         jobId: JOB_ID,
         companyId: COMPANY_ID,
         applicantId: USER_ID,
+        university: 'Đại học Kinh tế Quốc dân',
         status: 'submitted',
         attachmentPath: `${USER_ID}/${FILE_ID}.pdf`,
       });
@@ -676,6 +711,7 @@ describe('Server Actions', () => {
         jobId: JOB_ID,
         selectedShiftIds: [SHIFT_ID],
         applicantName: 'Nguyễn Minh Anh',
+        university: TEST_UNIVERSITY,
         phone: '0912345678',
         email: 'minhanh@sis.hust.edu.vn',
         confirmedTerms: true,
@@ -683,6 +719,59 @@ describe('Server Actions', () => {
 
       expect(duplicateResult.ok).toBe(false);
       expect(duplicateDb.insertedRecords).toHaveLength(0);
+    });
+
+    it('submitApplicationAction maps concurrent Postgres 23505 unique violation (direct and cause-wrapped) to duplicate error', async () => {
+      const payload = {
+        jobId: JOB_ID,
+        selectedShiftIds: [SHIFT_ID],
+        applicantName: 'Nguyễn Minh Anh',
+        university: TEST_UNIVERSITY,
+        phone: '0912345678',
+        email: 'minhanh@sis.hust.edu.vn',
+        confirmedTerms: true as const,
+      };
+
+      const directUniqueError = Object.assign(
+        new Error('duplicate key value violates unique constraint'),
+        {
+          code: '23505',
+        }
+      );
+      const directDb = createMockDb({
+        selectQueue: [
+          [{ id: JOB_ID, companyId: COMPANY_ID }],
+          [{ id: SHIFT_ID, label: 'Ca Tối T2-T4-T6 (18:00 - 22:00)' }],
+          [],
+        ],
+        insertErrors: [directUniqueError],
+      });
+      mockGetDb.mockReturnValue(directDb.db);
+
+      const directResult = await submitApplicationAction(payload);
+      expect(directResult).toEqual({
+        ok: false,
+        error: 'Bạn đã nộp hồ sơ cho công việc này trước đó.',
+      });
+
+      const wrappedUniqueError = new Error('Failed query: insert into "applications"', {
+        cause: { code: '23505' },
+      });
+      const wrappedDb = createMockDb({
+        selectQueue: [
+          [{ id: JOB_ID, companyId: COMPANY_ID }],
+          [{ id: SHIFT_ID, label: 'Ca Tối T2-T4-T6 (18:00 - 22:00)' }],
+          [],
+        ],
+        insertErrors: [wrappedUniqueError],
+      });
+      mockGetDb.mockReturnValue(wrappedDb.db);
+
+      const wrappedResult = await submitApplicationAction(payload);
+      expect(wrappedResult).toEqual({
+        ok: false,
+        error: 'Bạn đã nộp hồ sơ cho công việc này trước đó.',
+      });
     });
 
     it('submitScamReportAction inserts report, flags unflagged company, and awards +5 rep', async () => {

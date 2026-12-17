@@ -1,7 +1,9 @@
 import { act, render, screen, userEvent, waitFor } from '@test-utils';
+import { renderToString } from 'react-dom/server';
+import { hydrateRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MantineProvider } from '@mantine/core';
 import { Notifications, notifications } from '@mantine/notifications';
-import { HUST_UNIVERSITY_NAME } from '@/domain/constants';
 import type {
   ChatMessage,
   ChatThread,
@@ -9,6 +11,9 @@ import type {
   Company,
   StudentProfile,
 } from '@/domain/types';
+
+const TEST_UNIVERSITY = 'Đại học Bách khoa Hà Nội';
+import { cssVariablesResolver, theme } from '@/theme';
 
 const mockRouter = vi.hoisted(() => ({
   push: vi.fn(),
@@ -50,7 +55,7 @@ const MSG_5_ID = '77777777-7777-4777-8777-777777777775';
 const SAMPLE_PROFILE: StudentProfile = {
   id: USER_ID,
   fullName: 'Nguyễn Minh Anh',
-  university: HUST_UNIVERSITY_NAME,
+  university: TEST_UNIVERSITY,
   major: 'Khoa học Máy tính',
   yearLabel: 'Năm 3',
   phone: '0912345678',
@@ -89,8 +94,9 @@ const SAMPLE_POSTS: CommunityPost[] = [
     companyId: COMPANY_1_ID,
     authorId: PEER_1_ID,
     authorName: 'Trần Gia Bảo',
-    authorUniversity: HUST_UNIVERSITY_NAME,
+    authorUniversity: TEST_UNIVERSITY,
     verifiedWorker: true,
+    interviewedOnly: false,
     title: 'Review 3 tháng tại Highlands Tạ Quang Bửu',
     content: 'Môi trường thân thiện.',
     evidenceImages: [],
@@ -334,5 +340,123 @@ describe('MessagesView (MH-05)', () => {
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('hydrates thread timestamps without mismatch when client clock crosses midnight relative to server initialTodayDateStr', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-17T23:59:55+07:00'));
+
+    const midnightThreads: ChatThread[] = [
+      {
+        ...SAMPLE_THREADS[0],
+        messages: [
+          {
+            ...SAMPLE_THREADS[0].messages[0],
+            sentAt: '2026-12-17T15:30:00.000Z',
+          },
+        ],
+      },
+    ];
+
+    const element = (
+      <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver}>
+        <MessagesView
+          profile={SAMPLE_PROFILE}
+          initialThreads={midnightThreads}
+          companies={SAMPLE_COMPANIES}
+          posts={SAMPLE_POSTS}
+          contextJobIdByCompanyId={{ [COMPANY_1_ID]: JOB_1_ID }}
+          initialThreadId={THREAD_1_ID}
+          initialTodayDateStr="17/12/2026"
+        />
+      </MantineProvider>
+    );
+
+    const serverHtml = renderToString(element);
+    expect(serverHtml).toContain('22:30');
+
+    vi.setSystemTime(new Date('2026-12-18T00:00:05+07:00'));
+
+    const container = document.createElement('div');
+    container.innerHTML = serverHtml;
+    document.body.appendChild(container);
+
+    const onRecoverableError = vi.fn();
+    let root: Root | null = null;
+
+    try {
+      await act(async () => {
+        root = hydrateRoot(container, element, { onRecoverableError });
+      });
+
+      expect(onRecoverableError).not.toHaveBeenCalled();
+    } finally {
+      if (root) {
+        await act(async () => {
+          root?.unmount();
+        });
+      }
+      container.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  it('formats messages from prior days as DD/MM and today messages as HH:mm using initialTodayDateStr', () => {
+    const datedThreads: ChatThread[] = [
+      {
+        ...SAMPLE_THREADS[0],
+        messages: [
+          {
+            ...SAMPLE_THREADS[0].messages[0],
+            sentAt: '2026-12-17T15:30:00.000Z',
+          },
+        ],
+      },
+      {
+        ...SAMPLE_THREADS[1],
+        messages: [
+          {
+            ...SAMPLE_THREADS[1].messages[0],
+            sentAt: '2026-12-16T08:00:00.000Z',
+          },
+        ],
+      },
+    ];
+
+    render(
+      <MessagesView
+        profile={SAMPLE_PROFILE}
+        initialThreads={datedThreads}
+        companies={SAMPLE_COMPANIES}
+        posts={SAMPLE_POSTS}
+        contextJobIdByCompanyId={{ [COMPANY_1_ID]: JOB_1_ID }}
+        initialTodayDateStr="17/12/2026"
+      />
+    );
+
+    expect(screen.getAllByText('22:30').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('16/12')).toBeInTheDocument();
+  });
+
+  it('displays Chưa có đánh giá in context banner when company has 0 reviews', () => {
+    const unreviewedCompany: Company = {
+      ...SAMPLE_COMPANIES[0],
+      trustScore: 0,
+      reviewCount: 0,
+    };
+
+    render(
+      <MessagesView
+        profile={SAMPLE_PROFILE}
+        initialThreads={SAMPLE_THREADS}
+        companies={[unreviewedCompany]}
+        posts={SAMPLE_POSTS}
+        contextJobIdByCompanyId={{ [COMPANY_1_ID]: JOB_1_ID }}
+        initialTodayDateStr="17/12/2026"
+      />
+    );
+
+    expect(screen.getByText(`${unreviewedCompany.name} • Chưa có đánh giá`)).toBeInTheDocument();
+    expect(screen.queryByText(/0\.0 ★/)).not.toBeInTheDocument();
   });
 });

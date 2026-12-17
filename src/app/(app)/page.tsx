@@ -15,9 +15,10 @@ export default async function JobsMapPage({ searchParams }: Readonly<JobsMapPage
   const parsedHighlight = rawHighlightJobId ? uuidSchema.safeParse(rawHighlightJobId) : null;
   const highlightJobId = parsedHighlight?.success ? parsedHighlight.data : undefined;
 
-  const { user } = await requireOnboardedUser({ mode: 'redirect' });
+  const { user, profile } = await requireOnboardedUser({ mode: 'redirect' });
   const { items, anchorZone, dedupeStats, syncedAt } = await getFilteredJobsForUser(user.id, {
     radiusKm: 10,
+    ...(profile.anchorZoneId ? { zoneId: profile.anchorZoneId } : {}),
   });
 
   return (

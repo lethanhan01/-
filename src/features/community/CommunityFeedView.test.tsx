@@ -1,8 +1,12 @@
 import { render, screen, userEvent, waitFor, within } from '@test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Notifications, notifications } from '@mantine/notifications';
-import { HUST_UNIVERSITY_NAME } from '@/domain/constants';
-import type { CommunityPost, Company, StudentProfile } from '@/domain/types';
+import type { CommunityPost, Company, StudentAnchorZone, StudentProfile } from '@/domain/types';
+
+const TEST_UNIVERSITY = 'Đại học Bách khoa Hà Nội';
+const SAMPLE_ANCHOR_ZONES: StudentAnchorZone[] = [
+  { id: 'zone-bach-khoa-hn', label: 'Đại học Bách khoa Hà Nội', lat: 21.0056, lng: 105.8431 },
+];
 
 const mockRouter = vi.hoisted(() => ({
   push: vi.fn(),
@@ -53,7 +57,7 @@ const THREAD_NEW_ID = '66666666-6666-4666-8666-666666666661';
 const SAMPLE_PROFILE: StudentProfile = {
   id: USER_ID,
   fullName: 'Nguyễn Minh Anh',
-  university: HUST_UNIVERSITY_NAME,
+  university: TEST_UNIVERSITY,
   major: 'Khoa học Máy tính',
   yearLabel: 'Năm 3',
   phone: '0912345678',
@@ -108,9 +112,10 @@ const SAMPLE_POSTS: CommunityPost[] = [
     companyId: COMPANY_1_ID,
     authorId: PEER_1_ID,
     authorName: 'Trần Gia Bảo',
-    authorUniversity: HUST_UNIVERSITY_NAME,
+    authorUniversity: TEST_UNIVERSITY,
     authorReputationPoints: 185,
     verifiedWorker: true,
+    interviewedOnly: false,
     title: 'Review 3 tháng pha chế tại Highlands Tạ Quang Bửu',
     content: 'Lương chuyển khoản đúng ngày 5, quản lý hỗ trợ đổi ca mùa thi.',
     criteriaRatings: {
@@ -135,6 +140,7 @@ const SAMPLE_POSTS: CommunityPost[] = [
     authorUniversity: SAMPLE_PROFILE.university,
     authorReputationPoints: SAMPLE_PROFILE.reputationPoints,
     verifiedWorker: false,
+    interviewedOnly: false,
     title: 'Hỏi kinh nghiệm đi làm ca tối quanh khu Bách Khoa',
     content: 'Ca tối 18h-22h có kịp về ký túc xá trước giờ đóng cổng không mọi người?',
     evidenceImages: [],
@@ -149,7 +155,7 @@ const SAMPLE_POSTS: CommunityPost[] = [
     companyId: COMPANY_2_ID,
     authorId: PEER_2_ID,
     authorName: 'Lê Thu Hà',
-    authorUniversity: HUST_UNIVERSITY_NAME,
+    authorUniversity: TEST_UNIVERSITY,
     authorReputationPoints: 90,
     verifiedWorker: false,
     interviewedOnly: true,
@@ -179,6 +185,7 @@ describe('CommunityFeedView (MH-04)', () => {
           profile={SAMPLE_PROFILE}
           initialPosts={SAMPLE_POSTS}
           companies={SAMPLE_COMPANIES}
+          anchorZones={SAMPLE_ANCHOR_ZONES}
           jobIdByCompanyId={{ [COMPANY_1_ID]: JOB_1_ID }}
         />
       </>
@@ -255,6 +262,7 @@ describe('CommunityFeedView (MH-04)', () => {
           profile={SAMPLE_PROFILE}
           initialPosts={SAMPLE_POSTS}
           companies={SAMPLE_COMPANIES}
+          anchorZones={SAMPLE_ANCHOR_ZONES}
           jobIdByCompanyId={{ [COMPANY_1_ID]: JOB_1_ID }}
         />
       </>

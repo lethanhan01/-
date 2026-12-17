@@ -17,6 +17,23 @@ const RAW_HTML_TAG_RE =
   /<(?:div|span|p|h[1-6]|button|a|form|input|select|textarea|ul|ol|li|table|hr|img|svg)\b/g;
 const FORBIDDEN_JSX_PROP_RE = /\b(?:bd|bdrs)=|\bstyle=\{\{/g;
 const PX_PROP_RE = /\b[a-zA-Z]+=['"][^'"]*\d+px['"]/g;
+const USE_CLIENT_DIRECTIVE_RE = /^\s*['"]use client['"]\s*;?/m;
+const RSC_COMPOUND_TAG_RE = /<([A-Z][A-Za-z0-9]*\.[A-Z][A-Za-z0-9]*)\b/g;
+const RUNTIME_FORBIDDEN_MOCK_RE =
+  /(?:from\s+['"][^'"]*(?:seedDataFixtures|server\/db\/seed)['"]|\bsimulateImageOcrSchedule\b)/g;
+
+function walkAllSourceTsFiles(dir) {
+  const results = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...walkAllSourceTsFiles(fullPath));
+    } else if (/\.(ts|tsx)$/.test(entry.name)) {
+      results.push(fullPath);
+    }
+  }
+  return results;
+}
 
 function walkFiles(dir) {
   const results = [];
@@ -186,10 +203,9 @@ function checkCssFile(violations, relPath, rawText, cleanText) {
 
 function checkTsFile(violations, relPath, rawText, cleanText) {
   const isTheme = relPath === 'theme.ts';
-  const isSeedData = relPath === 'data/seedData.ts';
   const isTest = /\.test\.(ts|tsx)$/.test(relPath);
 
-  if (isTheme || isSeedData || isTest) {
+  if (isTheme || isTest) {
     return;
   }
 
@@ -213,6 +229,18 @@ function checkTsFile(violations, relPath, rawText, cleanText) {
   reportMatches(violations, relPath, rawText, cleanText, RAW_HTML_TAG_RE, 'no-raw-html');
   reportMatches(violations, relPath, rawText, cleanText, FORBIDDEN_JSX_PROP_RE, 'no-bd-bdrs-style');
   reportMatches(violations, relPath, rawText, cleanText, PX_PROP_RE, 'no-px-prop');
+
+  const isClientComponent = USE_CLIENT_DIRECTIVE_RE.test(cleanText);
+  if (!isClientComponent && /from\s+['"]@mantine\//.test(cleanText)) {
+    reportMatches(
+      violations,
+      relPath,
+      rawText,
+      cleanText,
+      RSC_COMPOUND_TAG_RE,
+      'no-rsc-compound-component'
+    );
+  }
 
   for (const tag of findJsxOpeningTags(cleanText, [
     'Box',
@@ -266,6 +294,27 @@ for (const filePath of files) {
   } else {
     checkTsFile(violations, relPath, rawText, cleanText);
   }
+}
+
+for (const filePath of walkAllSourceTsFiles(ROOT_DIR)) {
+  const relPath = path.relative(ROOT_DIR, filePath).replaceAll('\\', '/');
+  if (
+    /\.test\.(ts|tsx)$/.test(relPath) ||
+    relPath === 'server/db/seed.ts' ||
+    relPath === 'server/db/seedDataFixtures.ts'
+  ) {
+    continue;
+  }
+  const rawText = fs.readFileSync(filePath, 'utf8');
+  const cleanText = stripCommentsPreserveLines(rawText);
+  reportMatches(
+    violations,
+    relPath,
+    rawText,
+    cleanText,
+    RUNTIME_FORBIDDEN_MOCK_RE,
+    'no-runtime-seed-import'
+  );
 }
 
 if (violations.length > 0) {

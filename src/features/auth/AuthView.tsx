@@ -30,9 +30,8 @@ import {
   TextInput,
   Title,
 } from '@mantine/core';
-import { isEmail, isNotEmpty, useForm } from '@mantine/form';
+import { isEmail, useForm } from '@mantine/form';
 import { notifications } from '@mantine/notifications';
-import { HUST_UNIVERSITY_NAME } from '@/domain/constants';
 import { signInAction, signUpAction } from '@/server/actions/auth';
 import classes from './AuthView.module.css';
 
@@ -67,7 +66,6 @@ interface PendingEmailConfirmation {
   message: string;
 }
 
-const UNIVERSITY_OPTIONS = [HUST_UNIVERSITY_NAME];
 const YEAR_LABEL_OPTIONS = ['Năm 1', 'Năm 2', 'Năm 3', 'Năm 4', 'Năm 5', 'Sinh viên mới'];
 
 function resolveAuthErrorMessage(authError?: string): string | null {
@@ -110,7 +108,7 @@ export function AuthView({ defaultTab = 'login', returnTo, authError }: AuthView
       fullName: '',
       email: '',
       phone: '',
-      university: HUST_UNIVERSITY_NAME,
+      university: '',
       major: '',
       yearLabel: 'Năm 1',
       password: '',
@@ -122,7 +120,7 @@ export function AuthView({ defaultTab = 'login', returnTo, authError }: AuthView
       email: isEmail('Email sinh viên không đúng định dạng'),
       phone: (value) =>
         /^0\d{9,10}$/.test(value.trim()) ? null : 'Số điện thoại cần 10-11 chữ số bắt đầu bằng 0',
-      university: isNotEmpty('Vui lòng chọn trường đại học'),
+      university: (value) => (value.trim().length < 3 ? 'Vui lòng nhập tên trường đại học' : null),
       password: (value) => (value.length < 6 ? 'Mật khẩu phải có ít nhất 6 ký tự' : null),
       confirmPassword: (value, values) =>
         value !== values.password ? 'Mật khẩu nhập lại không khớp' : null,
@@ -177,7 +175,6 @@ export function AuthView({ defaultTab = 'login', returnTo, authError }: AuthView
         color: 'success',
       });
       router.replace(result.data.redirectTo);
-      router.refresh();
     } catch {
       setAuthBannerError('Không thể đăng nhập lúc này. Vui lòng thử lại.');
     } finally {
@@ -196,6 +193,7 @@ export function AuthView({ defaultTab = 'login', returnTo, authError }: AuthView
         fullName: values.fullName.trim(),
         email: normalizedEmail,
         phone: values.phone.trim(),
+        university: values.university.trim(),
         major: values.major.trim() || 'Chưa cập nhật',
         yearLabel: values.yearLabel.trim() || 'Năm 1',
         password: values.password,
@@ -212,6 +210,7 @@ export function AuthView({ defaultTab = 'login', returnTo, authError }: AuthView
           mapField('fullName');
           mapField('email');
           mapField('phone');
+          mapField('university');
           mapField('major');
           mapField('yearLabel');
           mapField('password');
@@ -236,7 +235,6 @@ export function AuthView({ defaultTab = 'login', returnTo, authError }: AuthView
         color: 'success',
       });
       router.replace(result.data.redirectTo ?? '/schedule/setup');
-      router.refresh();
     } catch {
       setAuthBannerError('Không thể đăng ký tài khoản lúc này. Vui lòng thử lại.');
     } finally {
@@ -390,13 +388,12 @@ export function AuthView({ defaultTab = 'login', returnTo, authError }: AuthView
                         />
                       </SimpleGrid>
 
-                      <Select
+                      <TextInput
                         withAsterisk
-                        readOnly
-                        allowDeselect={false}
+                        autoComplete="organization"
                         label="Trường đại học"
+                        placeholder="VD: Đại học Bách khoa Hà Nội"
                         leftSection={<IconSchool size={16} />}
-                        data={UNIVERSITY_OPTIONS}
                         key={registerForm.key('university')}
                         {...registerForm.getInputProps('university')}
                       />

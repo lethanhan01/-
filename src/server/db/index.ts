@@ -27,6 +27,14 @@ function getCacheTarget(): CachedDbState {
   return { sql: prodSql, db: prodDb };
 }
 
+export const POSTGRES_CLIENT_OPTIONS = {
+  prepare: false,
+  max: 5,
+  idle_timeout: 20,
+  connect_timeout: 10,
+  max_lifetime: 900,
+} as const;
+
 export function getSqlClient(): Sql {
   const cache = getCacheTarget();
   if (cache.sql) {
@@ -34,7 +42,7 @@ export function getSqlClient(): Sql {
   }
 
   const { databaseUrl } = getServerEnv();
-  const client = postgres(databaseUrl, { prepare: false });
+  const client = postgres(databaseUrl, POSTGRES_CLIENT_OPTIONS);
 
   if (process.env.NODE_ENV !== 'production') {
     cache.sql = client;

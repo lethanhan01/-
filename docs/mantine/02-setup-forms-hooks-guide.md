@@ -72,7 +72,10 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
 
 ### Color Scheme (Light / Dark / Auto)
 
-- Sử dụng `useMantineColorScheme()` để đổi chế độ sáng/tối (xem mẫu [AppLayout.tsx](../../src/components/Layout/AppLayout.tsx)).
+- Sử dụng `useMantineColorScheme()` để đổi chế độ sáng/tối (xem mẫu chuẩn SSR-safe tại [ColorSchemeToggle.tsx](../../src/components/Layout/ColorSchemeToggle.tsx) và [ColorSchemeToggle.module.css](../../src/components/Layout/ColorSchemeToggle.module.css)).
+- **Tránh Hydration Mismatch khi render theo color scheme (Mantine v9 + SSR)**: `MantineProvider` đọc `localStorage` đồng bộ trong lần render đầu trên client (ngay cả khi dùng `useComputedColorScheme('light', { getInitialValueInEffect: true })`, tùy chọn đó chỉ trì hoãn `matchMedia`, không trì hoãn giá trị đã lưu trong `localStorage`). Do đó, **không** rẽ nhánh JSX theo `colorScheme` hoặc `computedColorScheme` trong lần render đầu:
+  - Với icon hoặc phần tử hiển thị khác nhau giữa Light/Dark: render cả 2 phần tử giống nhau trên server và client, sau đó ẩn/hiện thuần CSS bằng `@mixin dark` / `@mixin light` trong `*.module.css` (hoặc prop `lightHidden` / `darkHidden` của Mantine).
+  - Với chuỗi văn bản động chỉ đọc được phía client (như nhãn `Tooltip` đổi theo trạng thái sáng/tối thực tế): dùng nhãn trung lập khi chưa mount và chỉ đổi theo `useComputedColorScheme('light', { getInitialValueInEffect: true })` sau khi `useMounted()` trả về `true`.
 - Trong CSS Modules, dùng các biến semantic tự thích ứng Light/Dark của Mantine (`--mantine-color-body`, `--mantine-color-default`, `--mantine-color-default-border`, `--mantine-color-text`, `--mantine-color-dimmed`, `--app-bg-subtle`), hoặc `light-dark(var(--mantine-color-...), var(--mantine-color-...))` không chứa mã hex hay shade số trực tiếp.
 - Tham khảo thêm hướng dẫn Next.js & Color Scheme tại [`https://mantine.dev/guides/next/`](https://mantine.dev/guides/next/) và [`https://mantine.dev/theming/color-schemes/`](https://mantine.dev/theming/color-schemes/).
 - Khi dùng `@mantine/dropzone`, đặt `pointer-events: none;` vào class `.dropzoneInner` trong `*.module.css` thay vì `style={{ pointerEvents: 'none' }}`.

@@ -1,18 +1,15 @@
 import 'server-only';
 
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { redirect } from 'next/navigation';
 import { cache } from 'react';
-import { HUST_UNIVERSITY_NAME } from '@/domain/constants';
 import { uuidSchema } from '@/domain/schemas';
 import type { StudentProfile } from '@/domain/types';
 import { isSupabaseConfigured } from '@/lib/env';
 import { getDb } from '@/server/db';
-import { profiles, type ProfileRow } from '@/server/db/schema';
+import { anchorZones, profiles, type ProfileRow } from '@/server/db/schema';
 import { createSupabaseServerClient } from '@/server/supabase/server';
 import { ForbiddenError, UnauthorizedError } from './errors';
-
-const DEFAULT_ANCHOR_ZONE_ID = 'zone-bach-khoa-hn';
 
 export interface SessionAuthUser {
   id: string;
@@ -106,10 +103,16 @@ export async function getOrCreateProfile(authUser: SessionAuthUser): Promise<Stu
   const defaultName = email.includes('@') ? email.split('@')[0] : 'Sinh viên mới';
 
   const fullName = readMetadataString(metadata, ['full_name', 'fullName', 'name'], defaultName);
-  const university = readMetadataString(metadata, ['university'], HUST_UNIVERSITY_NAME);
+  const university = readMetadataString(metadata, ['university'], 'Chưa cập nhật');
   const major = readMetadataString(metadata, ['major'], 'Chưa cập nhật');
   const yearLabel = readMetadataString(metadata, ['year_label', 'yearLabel'], 'Sinh viên');
   const phone = readMetadataString(metadata, ['phone'], '');
+
+  const [defaultZone] = await db
+    .select({ id: anchorZones.id })
+    .from(anchorZones)
+    .orderBy(asc(anchorZones.label))
+    .limit(1);
 
   await db
     .insert(profiles)
@@ -122,7 +125,7 @@ export async function getOrCreateProfile(authUser: SessionAuthUser): Promise<Stu
       phone,
       email,
       verifiedStudent,
-      anchorZoneId: DEFAULT_ANCHOR_ZONE_ID,
+      anchorZoneId: defaultZone?.id ?? null,
       scheduleSetupCompleted: false,
     })
     .onConflictDoNothing();
@@ -167,15 +170,21 @@ export async function requireOnboardedUser(opts?: {
   mode?: 'redirect' | 'throw';
 }): Promise<{ user: SessionAuthUser; profile: StudentProfile }> {
   const mode = opts?.mode ?? 'redirect';
-  const user = await requireAuth({ mode });
-  const profile = await getOrCreateProfile(user);
+  const current = await getCurrentProfile();
 
-  if (!profile.scheduleSetupCompleted) {
+  if (!current) {
+    if (mode === 'throw') {
+      throw new UnauthorizedError();
+    }
+    redirect('/login');
+  }
+
+  if (!current.profile.scheduleSetupCompleted) {
     if (mode === 'throw') {
       throw new ForbiddenError('SCHEDULE_SETUP_REQUIRED');
     }
     redirect('/schedule/setup');
   }
 
-  return { user, profile };
+  return current;
 }

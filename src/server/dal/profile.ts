@@ -1,7 +1,6 @@
 import 'server-only';
 
-import { eq } from 'drizzle-orm';
-import { ANCHOR_ZONES } from '@/domain/constants';
+import { asc, eq } from 'drizzle-orm';
 import { blocksToBusyMap, createEmptyBusyMap } from '@/domain/scheduleParser';
 import { uuidSchema } from '@/domain/schemas';
 import type {
@@ -51,11 +50,7 @@ export async function getUserActivityHistory(userId: string): Promise<{
 
 export async function getAnchorZones(): Promise<StudentAnchorZone[]> {
   const db = getDb();
-  const rows = await db.select().from(anchorZones);
-
-  if (rows.length === 0) {
-    return ANCHOR_ZONES;
-  }
+  const rows = await db.select().from(anchorZones).orderBy(asc(anchorZones.label));
 
   return rows.map((row) => ({
     id: row.id,

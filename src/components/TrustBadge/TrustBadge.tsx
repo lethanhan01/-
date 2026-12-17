@@ -18,13 +18,24 @@ function getScoreColor(score: number): 'success' | 'warning' | 'danger' {
 }
 
 export function TrustBadge({ company, compact = false }: Readonly<TrustBadgeProps>) {
+  const hasReviews = company.reviewCount > 0;
   const scoreColor = getScoreColor(company.trustScore);
 
   return (
     <Group gap="xs" wrap="wrap">
-      <Badge color={scoreColor} leftSection={<IconStarFilled size={12} />} className="app-tabular">
-        {company.trustScore.toFixed(1)} ({company.reviewCount} đánh giá)
-      </Badge>
+      {hasReviews ? (
+        <Badge
+          color={scoreColor}
+          leftSection={<IconStarFilled size={12} />}
+          className="app-tabular"
+        >
+          {company.trustScore.toFixed(1)} ({company.reviewCount} đánh giá)
+        </Badge>
+      ) : (
+        <Badge color="neutral" variant="light">
+          Chưa có đánh giá
+        </Badge>
+      )}
 
       {!compact && company.businessLicenseVerified ? (
         <Tooltip label={`Giấy phép KD đã xác thực: ${company.businessLicenseCode ?? ''}`}>

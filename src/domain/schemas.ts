@@ -23,6 +23,7 @@ export const signUpSchema = z.object({
   email: z.string().trim().email('Email không hợp lệ'),
   password: z.string().min(6, 'Mật khẩu phải có ít nhất 6 ký tự'),
   fullName: z.string().trim().min(2, 'Họ tên phải có ít nhất 2 ký tự').max(120),
+  university: z.string().trim().min(3, 'Vui lòng nhập tên trường đại học').max(160),
   major: z.string().trim().min(2, 'Vui lòng nhập ngành học').max(120),
   yearLabel: z.string().trim().min(1, 'Vui lòng chọn năm học').max(60),
   phone: z.string().trim().min(9, 'Số điện thoại không hợp lệ').max(20),
@@ -37,7 +38,6 @@ export const updateProfileSchema = z.object({
   skills: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   bio: z.string().trim().max(1000).optional(),
   anchorZoneId: z.string().trim().min(1).max(64).optional(),
-  scheduleSetupCompleted: z.boolean().optional(),
 });
 
 export const busyBlockSchema = z
@@ -102,8 +102,8 @@ export const shareTrustedJobSchema = z
     address: z.string().trim().min(3, 'Vui lòng nhập địa chỉ cụ thể').max(300),
     district: z.string().trim().min(1).max(120).optional(),
     zoneId: z.string().trim().min(1).max(64).optional(),
-    lat: z.number().min(-90).max(90),
-    lng: z.number().min(-180).max(180),
+    lat: z.number().min(-90).max(90).optional(),
+    lng: z.number().min(-180).max(180).optional(),
     title: z.string().trim().min(3, 'Tên vị trí cần ít nhất 3 ký tự').max(160),
     hourlyWageVnd: z.number().int().min(10000, 'Mức lương tối thiểu 10.000đ/giờ').max(10_000_000),
     payCycle: z.string().trim().min(1).max(100).optional().default('Trả theo tháng'),
@@ -114,16 +114,32 @@ export const shareTrustedJobSchema = z
   .superRefine((data, ctx) => {
     if (!data.companyId && !data.newCompanyName) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Cần chọn doanh nghiệp có sẵn hoặc nhập tên địa điểm mới',
         path: ['companyId'],
       });
     }
-    if (!data.district && !data.zoneId) {
+    if (!data.companyId && !data.district && !data.zoneId) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Cần cung cấp quận/huyện hoặc khu vực neo',
         path: ['district'],
+      });
+    }
+    const hasLat = data.lat !== undefined;
+    const hasLng = data.lng !== undefined;
+    if (hasLat !== hasLng) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Cần cung cấp đồng thời cả lat và lng',
+        path: [hasLat ? 'lng' : 'lat'],
+      });
+    }
+    if (!data.companyId && !data.zoneId && (!hasLat || !hasLng)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Cần chọn khu vực bản đồ hoặc cung cấp tọa độ hợp lệ',
+        path: ['zoneId'],
       });
     }
   });
@@ -136,13 +152,14 @@ export const submitApplicationSchema = z.object({
   jobId: uuidSchema,
   selectedShiftIds: z.array(uuidSchema).min(1, 'Vui lòng chọn ít nhất 1 ca làm việc'),
   applicantName: z.string().trim().min(2, 'Họ tên cần ít nhất 2 ký tự').max(120),
+  university: z.string().trim().min(3, 'Vui lòng nhập tên trường học').max(160),
   phone: z.string().trim().min(9, 'Số điện thoại không hợp lệ').max(20),
   email: z.string().trim().email('Email không hợp lệ'),
   introNote: z.string().trim().max(2000).optional().default(''),
   attachmentPath: z.string().trim().min(1).max(500).nullable().optional().default(null),
   attachmentName: z.string().trim().min(1).max(255).nullable().optional().default(null),
   confirmedTerms: z.literal(true, {
-    errorMap: () => ({ message: 'Bạn cần xác nhận đã đọc điều khoản công việc' }),
+    error: 'Bạn cần xác nhận đã đọc điều khoản công việc',
   }),
 });
 
@@ -169,8 +186,14 @@ export const sendMessageSchema = z
     path: ['text'],
   });
 
-const optionalCoercedNumber = (schema: z.ZodNumber) =>
-  z.preprocess((val) => (val === '' || val === null ? undefined : val), schema.optional());
+const optionalCoercedNumber = (schema: z.ZodType<number, unknown>) =>
+  z.preprocess(
+    (val) =>
+      val === '' || val === null || (typeof val === 'string' && val.trim() === '')
+        ? undefined
+        : val,
+    schema.optional()
+  );
 
 const optionalBooleanQuery = z.preprocess((val) => {
   if (val === undefined || val === null || val === '') {
@@ -216,16 +239,30 @@ const optionalPeriodsQuery = z.preprocess((val) => {
   return val;
 }, z.array(shiftPeriodSchema).optional());
 
-export const jobsFilterQuerySchema = z.object({
-  q: z.string().trim().max(120).optional(),
-  zoneId: z.string().trim().min(1).max(64).optional(),
-  radiusKm: optionalCoercedNumber(z.coerce.number().min(0.5).max(50)),
-  minWage: optionalCoercedNumber(z.coerce.number().int().min(0).max(10_000_000)),
-  minTrust: optionalCoercedNumber(z.coerce.number().min(0).max(5)),
-  periods: optionalPeriodsQuery,
-  onlyMatch: optionalBooleanQuery,
-  status: jobStatusSchema.optional(),
-});
+export const jobsFilterQuerySchema = z
+  .object({
+    q: z.string().trim().max(120).optional(),
+    zoneId: z.string().trim().min(1).max(64).optional(),
+    lat: optionalCoercedNumber(z.coerce.number().finite().min(-90).max(90)),
+    lng: optionalCoercedNumber(z.coerce.number().finite().min(-180).max(180)),
+    radiusKm: optionalCoercedNumber(z.coerce.number().min(0.5).max(50)),
+    minWage: optionalCoercedNumber(z.coerce.number().int().min(0).max(10_000_000)),
+    minTrust: optionalCoercedNumber(z.coerce.number().min(0).max(5)),
+    periods: optionalPeriodsQuery,
+    onlyMatch: optionalBooleanQuery,
+    status: jobStatusSchema.optional(),
+  })
+  .superRefine((data, ctx) => {
+    const hasLat = data.lat !== undefined;
+    const hasLng = data.lng !== undefined;
+    if (hasLat !== hasLng) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Cần cung cấp đồng thời cả lat và lng',
+        path: [hasLat ? 'lng' : 'lat'],
+      });
+    }
+  });
 
 export const signUploadRequestSchema = z.discriminatedUnion('bucket', [
   z.object({
