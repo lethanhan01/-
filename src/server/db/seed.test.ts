@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getTableName } from 'drizzle-orm';
+import { getTableConfig } from 'drizzle-orm/pg-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
+import { computePostOverallRating } from '@/domain/jobLogic';
 import * as schema from './schema';
-import { buildSeedRecords } from './seedDataFixtures';
+import * as seedModule from './seed';
+import { buildSeedRecords, deterministicUuid } from './seedDataFixtures';
 
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -59,6 +62,58 @@ describe('PostgreSQL Drizzle schema (16 tables)', () => {
     ]);
     expect(schema.postTypeEnum.enumValues).toEqual(['review', 'question', 'warning']);
     expect(schema.applicationStatusEnum.enumValues).toEqual(['submitted', 'reviewing']);
+  });
+
+  it('enforces weekday[] enum array, CHECK constraints, unique application index, and FK indexes in schema.ts', () => {
+    const shiftCfg = getTableConfig(schema.jobShifts);
+    const daysCol = shiftCfg.columns.find((c) => c.name === 'days');
+    expect(daysCol?.getSQLType()).toBe('weekday[]');
+    expect(shiftCfg.checks.map((c) => c.name)).toContain('job_shifts_hour_range_check');
+    expect(shiftCfg.indexes.map((i) => i.config.name)).toContain('job_shifts_job_id_idx');
+
+    const postCfg = getTableConfig(schema.communityPosts);
+    expect(postCfg.checks.map((c) => c.name)).toContain('community_posts_rating_range_check');
+
+    const appCfg = getTableConfig(schema.applications);
+    expect(appCfg.indexes.map((i) => i.config.name)).toEqual(
+      expect.arrayContaining([
+        'applications_job_applicant_uidx',
+        'applications_applicant_submitted_idx',
+      ])
+    );
+    const uniqueAppIdx = appCfg.indexes.find(
+      (i) => i.config.name === 'applications_job_applicant_uidx'
+    );
+    expect(uniqueAppIdx?.config.unique).toBe(true);
+
+    expect(getTableConfig(schema.companyPhotos).indexes.map((i) => i.config.name)).toContain(
+      'company_photos_company_id_idx'
+    );
+    expect(getTableConfig(schema.jobEditHistory).indexes.map((i) => i.config.name)).toContain(
+      'job_edit_history_job_id_idx'
+    );
+    expect(getTableConfig(schema.postComments).indexes.map((i) => i.config.name)).toContain(
+      'post_comments_post_id_idx'
+    );
+    expect(getTableConfig(schema.scamReports).indexes.map((i) => i.config.name)).toContain(
+      'scam_reports_company_id_idx'
+    );
+  });
+
+  it('casts job_shifts.days with an explicit USING weekday[] clause in migration 0002', () => {
+    const migrationPath = path.resolve(
+      process.cwd(),
+      'drizzle',
+      '0002_harden_schema_constraints_and_indexes.sql'
+    );
+    expect(fs.existsSync(migrationPath)).toBe(true);
+    const sqlText = fs.readFileSync(migrationPath, 'utf8');
+    expect(sqlText).toMatch(
+      /ALTER\s+TABLE\s+"job_shifts"\s+ALTER\s+COLUMN\s+"days"\s+SET\s+DATA\s+TYPE\s+"?public"?\."?weekday"?\[\]\s+USING\s+"days"::"?public"?\."?weekday"?\[\]/i
+    );
+    expect(sqlText).toContain('applications_job_applicant_uidx');
+    expect(sqlText).toContain('job_shifts_hour_range_check');
+    expect(sqlText).toContain('community_posts_rating_range_check');
   });
 });
 
@@ -163,20 +218,68 @@ describe('buildSeedRecords (deterministic fixtures & FK integrity)', () => {
       }
     }
 
+    const validWeekdays = new Set<string>(schema.weekdayEnum.enumValues);
     for (const shift of seed.jobShifts) {
       expect(jobIds.has(shift.jobId)).toBe(true);
+      expect(shift.startHour).toBeGreaterThanOrEqual(0);
+      expect(shift.endHour).toBeLessThanOrEqual(24);
       expect(shift.startHour).toBeLessThan(shift.endHour);
+      expect(shift.days.length).toBeGreaterThan(0);
+      for (const day of shift.days) {
+        expect(validWeekdays.has(day)).toBe(true);
+      }
     }
 
     for (const entry of seed.jobEditHistory) {
       expect(jobIds.has(entry.jobId)).toBe(true);
     }
 
+    const postById = new Map(seed.communityPosts.map((p) => [p.id, p]));
+    const demoAccountIds = new Set(seed.demoAuthAccounts.map((a) => a.id));
+
     for (const post of seed.communityPosts) {
       expect(profileIds.has(post.authorId)).toBe(true);
       if (post.companyId !== null && post.companyId !== undefined) {
         expect(companyIds.has(post.companyId)).toBe(true);
       }
+      const ratingValues = [
+        post.ratingSalaryTransparency,
+        post.ratingEnvironment,
+        post.ratingScheduleFlexibility,
+        post.ratingBenefits,
+        post.ratingJobQuality,
+      ];
+      for (const rating of ratingValues) {
+        if (rating !== null) {
+          expect(Number.isInteger(rating)).toBe(true);
+          expect(rating).toBeGreaterThanOrEqual(1);
+          expect(rating).toBeLessThanOrEqual(5);
+        }
+      }
+      if (post.type === 'review') {
+        expect(ratingValues.every((v) => v !== null)).toBe(true);
+      }
+    }
+
+    const seenVotes = new Set<string>();
+    const votesByPostId = new Map<string, number>();
+    for (const vote of seed.postHelpfulVotes) {
+      const post = postById.get(vote.postId);
+      expect(post).toBeDefined();
+      expect(profileIds.has(vote.userId)).toBe(true);
+      expect(demoAccountIds.has(vote.userId)).toBe(false);
+      expect(vote.userId).not.toBe(post?.authorId);
+      const pairKey = `${vote.postId}:${vote.userId}`;
+      expect(seenVotes.has(pairKey)).toBe(false);
+      seenVotes.add(pairKey);
+      votesByPostId.set(vote.postId, (votesByPostId.get(vote.postId) ?? 0) + 1);
+    }
+    expect(seed.postHelpfulVotes.length).toBeGreaterThan(0);
+    for (const post of seed.communityPosts) {
+      const count = votesByPostId.get(post.id) ?? 0;
+      expect(post.helpfulCount).toBe(count);
+      expect(post.helpfulCount).toBeGreaterThanOrEqual(2);
+      expect(post.helpfulCount).toBeLessThanOrEqual(8);
     }
 
     for (const comment of seed.postComments) {
@@ -249,14 +352,138 @@ describe('buildSeedRecords (deterministic fixtures & FK integrity)', () => {
     expect(dedupeCounts.get('circlek-vvn-cashier')).toBe(2);
     expect(seed.jobListings.some((j) => j.expiresAt.getTime() < FIXED_NOW_MS)).toBe(true);
 
-    expect(seed.communityPosts).toHaveLength(8);
+    expect(seed.communityPosts).toHaveLength(21);
+    expect(seed.communityPosts.filter((p) => p.type === 'review')).toHaveLength(19);
+    expect(seed.communityPosts.filter((p) => p.type === 'question')).toHaveLength(1);
+    expect(seed.communityPosts.filter((p) => p.type === 'warning')).toHaveLength(1);
     const postTypes = new Set(seed.communityPosts.map((p) => p.type));
     expect(postTypes).toEqual(new Set(['review', 'question', 'warning']));
     expect(seed.postComments).toHaveLength(4);
 
+    for (const company of seed.companies) {
+      const reviewPosts = seed.communityPosts.filter(
+        (p) => p.type === 'review' && p.companyId === company.id
+      );
+      expect(
+        reviewPosts.length,
+        `Company ${company.name} missing review post`
+      ).toBeGreaterThanOrEqual(1);
+      expect(company.reviewCount).toBe(reviewPosts.length);
+      const avg = Number(
+        (
+          reviewPosts.reduce(
+            (sum, p) =>
+              sum +
+              computePostOverallRating({
+                salaryTransparency: p.ratingSalaryTransparency!,
+                environment: p.ratingEnvironment!,
+                scheduleFlexibility: p.ratingScheduleFlexibility!,
+                benefits: p.ratingBenefits!,
+                jobQuality: p.ratingJobQuality!,
+              }),
+            0
+          ) / reviewPosts.length
+        ).toFixed(1)
+      );
+      expect(company.trustScore).toBe(avg);
+    }
+
+    const anhDuong = seed.companies.find(
+      (c) => c.id === deterministicUuid('company', 'comp-anhduong')
+    );
+    expect(anhDuong).toBeDefined();
+    expect(anhDuong!.trustScore).toBeLessThan(3.5);
+
     expect(seed.chatThreads).toHaveLength(2);
     expect(seed.chatMessages).toHaveLength(5);
     expect(seed.applications).toHaveLength(1);
+  });
+});
+
+describe('Seed CLI boundary & live counter reconciliation (src/server/db/seed.ts)', () => {
+  it('keeps seed.ts free of server-only and DAL imports and preserves user-reported warning_flag', () => {
+    const seedSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src', 'server', 'db', 'seed.ts'),
+      'utf8'
+    );
+    expect(seedSource).not.toMatch(/['"]server-only['"]/);
+    expect(seedSource).not.toMatch(/['"]@\/server\/dal\//);
+    expect(seedSource).toMatch(/COALESCE\(excluded\.warning_flag/i);
+  });
+
+  it('reconcileSeededCounters updates helpful_count, review_count, and trust_score from live DB rows', async () => {
+    const reconcile = (
+      seedModule as unknown as {
+        reconcileSeededCounters?: (
+          tx: unknown,
+          seededPostIds: string[],
+          seededCompanyIds: string[]
+        ) => Promise<void>;
+      }
+    ).reconcileSeededCounters;
+    expect(typeof reconcile).toBe('function');
+
+    const postId1 = deterministicUuid('post', 'post-1');
+    const companyId1 = deterministicUuid('company', 'comp-highlands');
+    const companyId2 = deterministicUuid('company', 'comp-circlek');
+
+    const updateCalls: { table: unknown; values: Record<string, unknown> }[] = [];
+    const fakeTx = {
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn().mockResolvedValue([
+            {
+              companyId: companyId1,
+              ratingSalaryTransparency: 5,
+              ratingEnvironment: 5,
+              ratingScheduleFlexibility: 5,
+              ratingBenefits: 5,
+              ratingJobQuality: 5,
+            },
+            {
+              companyId: companyId1,
+              ratingSalaryTransparency: 4,
+              ratingEnvironment: 4,
+              ratingScheduleFlexibility: 4,
+              ratingBenefits: 4,
+              ratingJobQuality: 4,
+            },
+            {
+              companyId: companyId2,
+              ratingSalaryTransparency: 4,
+              ratingEnvironment: 5,
+              ratingScheduleFlexibility: 4,
+              ratingBenefits: 4,
+              ratingJobQuality: 5,
+            },
+          ]),
+        })),
+      })),
+      update: vi.fn((table: unknown) => ({
+        set: vi.fn((values: Record<string, unknown>) => {
+          updateCalls.push({ table, values });
+          return { where: vi.fn().mockResolvedValue(undefined) };
+        }),
+      })),
+    };
+
+    await reconcile!(fakeTx, [postId1], [companyId1, companyId2]);
+
+    expect(
+      updateCalls.some((c) => c.table === schema.communityPosts && 'helpfulCount' in c.values)
+    ).toBe(true);
+    expect(
+      updateCalls.some(
+        (c) =>
+          c.table === schema.companies && c.values.reviewCount === 2 && c.values.trustScore === 4.5
+      )
+    ).toBe(true);
+    expect(
+      updateCalls.some(
+        (c) =>
+          c.table === schema.companies && c.values.reviewCount === 1 && c.values.trustScore === 4.4
+      )
+    ).toBe(true);
   });
 });
 

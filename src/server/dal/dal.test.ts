@@ -677,6 +677,78 @@ describe('DAL community (all 3 post types, helpfulByMe, malformed companyId, tru
     expect(feed.jobIdByCompanyId[COMPANY_1]).toBe(JOB_1);
   });
 
+  it('omits criteriaRatings when any of the 5 review rating columns is null', async () => {
+    const now = new Date('2026-04-15T12:00:00Z');
+    const postRows = [
+      {
+        post: {
+          id: POST_1,
+          type: 'review' as const,
+          companyId: COMPANY_1,
+          authorId: USER_A,
+          verifiedWorker: true,
+          interviewedOnly: false,
+          title: 'Review thiếu rating benefits',
+          content: 'Nội dung đánh giá có ratingBenefits = null',
+          ratingSalaryTransparency: 5,
+          ratingEnvironment: 4,
+          ratingScheduleFlexibility: 4,
+          ratingBenefits: null,
+          ratingJobQuality: 5,
+          evidenceImages: [],
+          helpfulCount: 2,
+          createdAt: now,
+        },
+        authorName: 'Nguyễn Minh Anh',
+        authorUniversity: HUST_UNIVERSITY_NAME,
+        authorReputationPoints: 120,
+      },
+      {
+        post: {
+          id: POST_2,
+          type: 'review' as const,
+          companyId: COMPANY_1,
+          authorId: USER_B,
+          verifiedWorker: true,
+          interviewedOnly: false,
+          title: 'Review thiếu rating jobQuality',
+          content: 'Nội dung đánh giá có ratingJobQuality = null',
+          ratingSalaryTransparency: 5,
+          ratingEnvironment: 4,
+          ratingScheduleFlexibility: 4,
+          ratingBenefits: 4,
+          ratingJobQuality: null,
+          evidenceImages: [],
+          helpfulCount: 1,
+          createdAt: now,
+        },
+        authorName: 'Trần Quốc Bảo',
+        authorUniversity: HUST_UNIVERSITY_NAME,
+        authorReputationPoints: 45,
+      },
+    ];
+
+    const tableRows = new Map<unknown, unknown[]>([
+      [communityPosts, postRows],
+      [postComments, []],
+      [postHelpfulVotes, []],
+      [companies, []],
+      [companyPhotos, []],
+      [jobListings, []],
+    ]);
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
+      })),
+    });
+
+    const feed = await getCommunityFeed(USER_A);
+
+    expect(feed.posts.find((p) => p.id === POST_1)?.criteriaRatings).toBeUndefined();
+    expect(feed.posts.find((p) => p.id === POST_2)?.criteriaRatings).toBeUndefined();
+  });
+
   it('recomputes company trustScore and reviewCount from review posts', async () => {
     const whereUpdate = vi.fn().mockResolvedValue(undefined);
     const setUpdate = vi.fn(() => ({ where: whereUpdate }));

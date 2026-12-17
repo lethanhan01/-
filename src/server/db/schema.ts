@@ -16,7 +16,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import type { ProfileCardSnapshot, Weekday, WorkplaceVideoPreview } from '@/domain/types';
+import type { ProfileCardSnapshot, WorkplaceVideoPreview } from '@/domain/types';
 
 export const weekdayEnum = pgEnum('weekday', ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
 export const jobStatusEnum = pgEnum('job_status', ['new', 'urgent']);
@@ -106,15 +106,19 @@ export const companies = pgTable(
   ]
 );
 
-export const companyPhotos = pgTable('company_photos', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  companyId: uuid('company_id')
-    .notNull()
-    .references(() => companies.id, { onDelete: 'cascade' }),
-  url: text('url').notNull(),
-  caption: text('caption').notNull(),
-  sortOrder: smallint('sort_order').notNull().default(0),
-});
+export const companyPhotos = pgTable(
+  'company_photos',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    url: text('url').notNull(),
+    caption: text('caption').notNull(),
+    sortOrder: smallint('sort_order').notNull().default(0),
+  },
+  (table) => [index('company_photos_company_id_idx').on(table.companyId)]
+);
 
 export const jobListings = pgTable(
   'job_listings',
@@ -146,26 +150,40 @@ export const jobListings = pgTable(
   ]
 );
 
-export const jobShifts = pgTable('job_shifts', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  jobId: uuid('job_id')
-    .notNull()
-    .references(() => jobListings.id, { onDelete: 'cascade' }),
-  label: text('label').notNull(),
-  days: text('days').array().$type<Weekday[]>().notNull(),
-  startHour: smallint('start_hour').notNull(),
-  endHour: smallint('end_hour').notNull(),
-  period: shiftPeriodEnum('period').notNull(),
-});
+export const jobShifts = pgTable(
+  'job_shifts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => jobListings.id, { onDelete: 'cascade' }),
+    label: text('label').notNull(),
+    days: weekdayEnum('days').array().notNull(),
+    startHour: smallint('start_hour').notNull(),
+    endHour: smallint('end_hour').notNull(),
+    period: shiftPeriodEnum('period').notNull(),
+  },
+  (table) => [
+    check(
+      'job_shifts_hour_range_check',
+      sql`${table.startHour} >= 0 AND ${table.endHour} <= 24 AND ${table.startHour} < ${table.endHour}`
+    ),
+    index('job_shifts_job_id_idx').on(table.jobId),
+  ]
+);
 
-export const jobEditHistory = pgTable('job_edit_history', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  jobId: uuid('job_id')
-    .notNull()
-    .references(() => jobListings.id, { onDelete: 'cascade' }),
-  editedAt: timestamp('edited_at', { withTimezone: true }).notNull().defaultNow(),
-  note: text('note').notNull(),
-});
+export const jobEditHistory = pgTable(
+  'job_edit_history',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => jobListings.id, { onDelete: 'cascade' }),
+    editedAt: timestamp('edited_at', { withTimezone: true }).notNull().defaultNow(),
+    note: text('note').notNull(),
+  },
+  (table) => [index('job_edit_history_job_id_idx').on(table.jobId)]
+);
 
 export const communityPosts = pgTable(
   'community_posts',
@@ -193,6 +211,10 @@ export const communityPosts = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    check(
+      'community_posts_rating_range_check',
+      sql`(${table.ratingSalaryTransparency} IS NULL OR (${table.ratingSalaryTransparency} >= 1 AND ${table.ratingSalaryTransparency} <= 5)) AND (${table.ratingEnvironment} IS NULL OR (${table.ratingEnvironment} >= 1 AND ${table.ratingEnvironment} <= 5)) AND (${table.ratingScheduleFlexibility} IS NULL OR (${table.ratingScheduleFlexibility} >= 1 AND ${table.ratingScheduleFlexibility} <= 5)) AND (${table.ratingBenefits} IS NULL OR (${table.ratingBenefits} >= 1 AND ${table.ratingBenefits} <= 5)) AND (${table.ratingJobQuality} IS NULL OR (${table.ratingJobQuality} >= 1 AND ${table.ratingJobQuality} <= 5))`
+    ),
     index('community_posts_company_created_idx').on(table.companyId, table.createdAt),
     index('community_posts_type_created_idx').on(table.type, table.createdAt),
     index('community_posts_author_created_idx').on(table.authorId, table.createdAt),
@@ -213,17 +235,21 @@ export const postHelpfulVotes = pgTable(
   (table) => [primaryKey({ columns: [table.postId, table.userId] })]
 );
 
-export const postComments = pgTable('post_comments', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  postId: uuid('post_id')
-    .notNull()
-    .references(() => communityPosts.id, { onDelete: 'cascade' }),
-  authorId: uuid('author_id')
-    .notNull()
-    .references(() => profiles.id, { onDelete: 'cascade' }),
-  content: text('content').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const postComments = pgTable(
+  'post_comments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    postId: uuid('post_id')
+      .notNull()
+      .references(() => communityPosts.id, { onDelete: 'cascade' }),
+    authorId: uuid('author_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    content: text('content').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('post_comments_post_id_idx').on(table.postId)]
+);
 
 export const chatThreads = pgTable(
   'chat_threads',
@@ -288,46 +314,57 @@ export const chatMessages = pgTable(
   (table) => [index('chat_messages_thread_sent_idx').on(table.threadId, table.sentAt)]
 );
 
-export const applications = pgTable('applications', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  jobId: uuid('job_id')
-    .notNull()
-    .references(() => jobListings.id, { onDelete: 'cascade' }),
-  companyId: uuid('company_id')
-    .notNull()
-    .references(() => companies.id, { onDelete: 'cascade' }),
-  applicantId: uuid('applicant_id')
-    .notNull()
-    .references(() => profiles.id, { onDelete: 'cascade' }),
-  selectedShiftIds: uuid('selected_shift_ids').array().notNull(),
-  selectedShiftLabels: text('selected_shift_labels').array().notNull(),
-  applicantName: text('applicant_name').notNull(),
-  university: text('university').notNull(),
-  phone: text('phone').notNull(),
-  email: text('email').notNull(),
-  introNote: text('intro_note').notNull().default(''),
-  attachmentPath: text('attachment_path'),
-  attachmentName: text('attachment_name'),
-  confirmedTerms: boolean('confirmed_terms').notNull(),
-  status: applicationStatusEnum('status').notNull().default('submitted'),
-  submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const applications = pgTable(
+  'applications',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => jobListings.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    applicantId: uuid('applicant_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    selectedShiftIds: uuid('selected_shift_ids').array().notNull(),
+    selectedShiftLabels: text('selected_shift_labels').array().notNull(),
+    applicantName: text('applicant_name').notNull(),
+    university: text('university').notNull(),
+    phone: text('phone').notNull(),
+    email: text('email').notNull(),
+    introNote: text('intro_note').notNull().default(''),
+    attachmentPath: text('attachment_path'),
+    attachmentName: text('attachment_name'),
+    confirmedTerms: boolean('confirmed_terms').notNull(),
+    status: applicationStatusEnum('status').notNull().default('submitted'),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('applications_job_applicant_uidx').on(table.jobId, table.applicantId),
+    index('applications_applicant_submitted_idx').on(table.applicantId, table.submittedAt),
+  ]
+);
 
-export const scamReports = pgTable('scam_reports', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  companyId: uuid('company_id')
-    .notNull()
-    .references(() => companies.id, { onDelete: 'cascade' }),
-  jobId: uuid('job_id')
-    .notNull()
-    .references(() => jobListings.id, { onDelete: 'cascade' }),
-  reporterId: uuid('reporter_id')
-    .notNull()
-    .references(() => profiles.id, { onDelete: 'cascade' }),
-  reasons: text('reasons').array().notNull(),
-  details: text('details').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const scamReports = pgTable(
+  'scam_reports',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => jobListings.id, { onDelete: 'cascade' }),
+    reporterId: uuid('reporter_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    reasons: text('reasons').array().notNull(),
+    details: text('details').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('scam_reports_company_id_idx').on(table.companyId)]
+);
 
 export type AnchorZoneRow = typeof anchorZones.$inferSelect;
 export type ProfileRow = typeof profiles.$inferSelect;

@@ -265,6 +265,7 @@ const SAMPLE_POSTS: CommunityPost[] = [
     authorName: 'Trần Gia Bảo',
     authorUniversity: HUST_UNIVERSITY_NAME,
     verifiedWorker: true,
+    interviewedOnly: false,
     title: 'Môi trường thân thiện, trả lương đúng hẹn',
     content: 'Quản lý linh hoạt hỗ trợ sinh viên đổi ca vào tuần thi cuối kỳ.',
     criteriaRatings: {
@@ -287,6 +288,7 @@ const SAMPLE_POSTS: CommunityPost[] = [
     authorName: 'Lê Thu Hà',
     authorUniversity: HUST_UNIVERSITY_NAME,
     verifiedWorker: true,
+    interviewedOnly: false,
     title: 'Lương 32k/h ổn định, cuối tuần khá đông khách',
     content: 'Quán đông vào tối thứ 7 nhưng đồng nghiệp hỗ trợ nhiệt tình.',
     criteriaRatings: {

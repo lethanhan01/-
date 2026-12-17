@@ -26,6 +26,14 @@ import { mapActionError, validationErrorResult } from './validation';
 
 const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
 
+function isUniqueViolationError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const err = error as { code?: unknown; cause?: { code?: unknown } };
+  return err.code === '23505' || err.cause?.code === '23505';
+}
+
 function slugifyDedupeSegment(value: string): string {
   return value
     .trim()
@@ -233,25 +241,33 @@ export async function submitApplicationAction(
         (shiftId) => shiftLabelById.get(shiftId) ?? 'Ca làm việc'
       );
 
-      const [created] = await tx
-        .insert(applications)
-        .values({
-          jobId: job.id,
-          companyId: job.companyId,
-          applicantId: user.id,
-          selectedShiftIds: uniqueShiftIds,
-          selectedShiftLabels,
-          applicantName: parsed.data.applicantName,
-          university: profile.university || HUST_UNIVERSITY_NAME,
-          phone: parsed.data.phone,
-          email: parsed.data.email,
-          introNote: parsed.data.introNote,
-          attachmentPath: parsed.data.attachmentPath,
-          attachmentName: parsed.data.attachmentPath ? parsed.data.attachmentName : null,
-          confirmedTerms: parsed.data.confirmedTerms,
-          status: 'submitted',
-        })
-        .returning({ id: applications.id });
+      let created: { id: string } | undefined;
+      try {
+        [created] = await tx
+          .insert(applications)
+          .values({
+            jobId: job.id,
+            companyId: job.companyId,
+            applicantId: user.id,
+            selectedShiftIds: uniqueShiftIds,
+            selectedShiftLabels,
+            applicantName: parsed.data.applicantName,
+            university: profile.university || HUST_UNIVERSITY_NAME,
+            phone: parsed.data.phone,
+            email: parsed.data.email,
+            introNote: parsed.data.introNote,
+            attachmentPath: parsed.data.attachmentPath,
+            attachmentName: parsed.data.attachmentPath ? parsed.data.attachmentName : null,
+            confirmedTerms: parsed.data.confirmedTerms,
+            status: 'submitted',
+          })
+          .returning({ id: applications.id });
+      } catch (error) {
+        if (isUniqueViolationError(error)) {
+          throw new ForbiddenError('Bạn đã nộp hồ sơ cho công việc này trước đó.');
+        }
+        throw error;
+      }
 
       return created.id;
     });

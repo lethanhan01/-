@@ -15,6 +15,13 @@
       "when": 1797492181034,
       "tag": "0001_enable_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797522500160,
+      "tag": "0002_harden_schema_constraints_and_indexes",
+      "breakpoints": true
     }
   ]
 }

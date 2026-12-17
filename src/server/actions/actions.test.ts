@@ -685,6 +685,58 @@ describe('Server Actions', () => {
       expect(duplicateDb.insertedRecords).toHaveLength(0);
     });
 
+    it('submitApplicationAction maps concurrent Postgres 23505 unique violation (direct and cause-wrapped) to duplicate error', async () => {
+      const payload = {
+        jobId: JOB_ID,
+        selectedShiftIds: [SHIFT_ID],
+        applicantName: 'Nguyễn Minh Anh',
+        phone: '0912345678',
+        email: 'minhanh@sis.hust.edu.vn',
+        confirmedTerms: true as const,
+      };
+
+      const directUniqueError = Object.assign(
+        new Error('duplicate key value violates unique constraint'),
+        {
+          code: '23505',
+        }
+      );
+      const directDb = createMockDb({
+        selectQueue: [
+          [{ id: JOB_ID, companyId: COMPANY_ID }],
+          [{ id: SHIFT_ID, label: 'Ca Tối T2-T4-T6 (18:00 - 22:00)' }],
+          [],
+        ],
+        insertErrors: [directUniqueError],
+      });
+      mockGetDb.mockReturnValue(directDb.db);
+
+      const directResult = await submitApplicationAction(payload);
+      expect(directResult).toEqual({
+        ok: false,
+        error: 'Bạn đã nộp hồ sơ cho công việc này trước đó.',
+      });
+
+      const wrappedUniqueError = new Error('Failed query: insert into "applications"', {
+        cause: { code: '23505' },
+      });
+      const wrappedDb = createMockDb({
+        selectQueue: [
+          [{ id: JOB_ID, companyId: COMPANY_ID }],
+          [{ id: SHIFT_ID, label: 'Ca Tối T2-T4-T6 (18:00 - 22:00)' }],
+          [],
+        ],
+        insertErrors: [wrappedUniqueError],
+      });
+      mockGetDb.mockReturnValue(wrappedDb.db);
+
+      const wrappedResult = await submitApplicationAction(payload);
+      expect(wrappedResult).toEqual({
+        ok: false,
+        error: 'Bạn đã nộp hồ sơ cho công việc này trước đó.',
+      });
+    });
+
     it('submitScamReportAction inserts report, flags unflagged company, and awards +5 rep', async () => {
       const reportId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
       const { db, insertedRecords, updatedRecords } = createMockDb({

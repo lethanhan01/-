@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
-import { sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { computePostOverallRating } from '@/domain/jobLogic';
 import { createCliDb, type CliDatabase } from './cliClient';
 import {
   anchorZones,
@@ -65,6 +66,98 @@ async function ensureDemoAuthUsers(accounts: DemoAuthAccountSeed[]): Promise<voi
       }
     } else {
       console.log(`[seed] Created demo auth user: ${account.email}`);
+    }
+  }
+}
+
+export type SeedTransaction = Parameters<Parameters<CliDatabase['transaction']>[0]>[0];
+
+export async function reconcileSeededCounters(
+  tx: SeedTransaction,
+  seededPostIds: string[],
+  seededCompanyIds: string[]
+): Promise<void> {
+  if (seededPostIds.length > 0) {
+    await tx
+      .update(communityPosts)
+      .set({
+        helpfulCount: sql`(SELECT count(*)::int FROM ${postHelpfulVotes} WHERE ${postHelpfulVotes.postId} = ${communityPosts.id})`,
+      })
+      .where(inArray(communityPosts.id, seededPostIds));
+  }
+
+  if (seededCompanyIds.length > 0) {
+    const reviewRows = await tx
+      .select({
+        companyId: communityPosts.companyId,
+        ratingSalaryTransparency: communityPosts.ratingSalaryTransparency,
+        ratingEnvironment: communityPosts.ratingEnvironment,
+        ratingScheduleFlexibility: communityPosts.ratingScheduleFlexibility,
+        ratingBenefits: communityPosts.ratingBenefits,
+        ratingJobQuality: communityPosts.ratingJobQuality,
+      })
+      .from(communityPosts)
+      .where(
+        and(
+          inArray(communityPosts.companyId, seededCompanyIds),
+          eq(communityPosts.type, 'review'),
+          isNotNull(communityPosts.ratingSalaryTransparency),
+          isNotNull(communityPosts.ratingEnvironment),
+          isNotNull(communityPosts.ratingScheduleFlexibility),
+          isNotNull(communityPosts.ratingBenefits),
+          isNotNull(communityPosts.ratingJobQuality)
+        )
+      );
+
+    const scoresByCompanyId = new Map<string, number[]>();
+    for (const row of reviewRows) {
+      if (
+        row.companyId === null ||
+        row.ratingSalaryTransparency === null ||
+        row.ratingEnvironment === null ||
+        row.ratingScheduleFlexibility === null ||
+        row.ratingBenefits === null ||
+        row.ratingJobQuality === null
+      ) {
+        continue;
+      }
+
+      const overall = computePostOverallRating({
+        salaryTransparency: row.ratingSalaryTransparency,
+        environment: row.ratingEnvironment,
+        scheduleFlexibility: row.ratingScheduleFlexibility,
+        benefits: row.ratingBenefits,
+        jobQuality: row.ratingJobQuality,
+      });
+
+      if (overall > 0) {
+        const list = scoresByCompanyId.get(row.companyId) ?? [];
+        list.push(overall);
+        scoresByCompanyId.set(row.companyId, list);
+      }
+    }
+
+    for (const companyId of seededCompanyIds) {
+      const scores = scoresByCompanyId.get(companyId) ?? [];
+      if (scores.length === 0) {
+        await tx
+          .update(companies)
+          .set({
+            reviewCount: 0,
+          })
+          .where(eq(companies.id, companyId));
+      } else {
+        const averageScore = Number(
+          (scores.reduce((sum, score) => sum + score, 0) / scores.length).toFixed(1)
+        );
+        await tx
+          .update(companies)
+          .set({
+            reviewCount: scores.length,
+            trustScore: averageScore,
+          })
+          .where(eq(companies.id, companyId));
+      }
     }
   }
 }
@@ -150,7 +243,7 @@ export async function seedDatabase(
             mapVerified: sql`excluded.map_verified`,
             businessLicenseCode: sql`excluded.business_license_code`,
             businessLicenseVerified: sql`excluded.business_license_verified`,
-            warningFlag: sql`excluded.warning_flag`,
+            warningFlag: sql`COALESCE(excluded.warning_flag, ${companies.warningFlag})`,
             videoPreview: sql`excluded.video_preview`,
             updatedAt: sql`excluded.updated_at`,
           },
@@ -299,6 +392,12 @@ export async function seedDatabase(
         .values(records.scamReports)
         .onConflictDoNothing({ target: scamReports.id });
     }
+
+    await reconcileSeededCounters(
+      tx,
+      records.communityPosts.map((post) => post.id),
+      records.companies.map((company) => company.id)
+    );
   });
 }
 

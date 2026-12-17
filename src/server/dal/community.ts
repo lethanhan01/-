@@ -98,7 +98,9 @@ function extractCriteriaRatings(
   if (
     row.ratingSalaryTransparency === null ||
     row.ratingEnvironment === null ||
-    row.ratingScheduleFlexibility === null
+    row.ratingScheduleFlexibility === null ||
+    row.ratingBenefits === null ||
+    row.ratingJobQuality === null
   ) {
     return undefined;
   }
@@ -107,8 +109,8 @@ function extractCriteriaRatings(
     salaryTransparency: row.ratingSalaryTransparency,
     environment: row.ratingEnvironment,
     scheduleFlexibility: row.ratingScheduleFlexibility,
-    ...(row.ratingBenefits !== null ? { benefits: row.ratingBenefits } : {}),
-    ...(row.ratingJobQuality !== null ? { jobQuality: row.ratingJobQuality } : {}),
+    benefits: row.ratingBenefits,
+    jobQuality: row.ratingJobQuality,
   };
 }
 

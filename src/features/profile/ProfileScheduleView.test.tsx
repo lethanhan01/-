@@ -107,6 +107,7 @@ const SAMPLE_MY_POSTS: CommunityPost[] = [
     authorUniversity: SAMPLE_PROFILE.university,
     authorReputationPoints: SAMPLE_PROFILE.reputationPoints,
     verifiedWorker: true,
+    interviewedOnly: false,
     title: 'Trải nghiệm ca tối gần Bách Khoa',
     content: 'Quản lý thân thiện, lương trả đúng hẹn cuối tháng.',
     evidenceImages: [],

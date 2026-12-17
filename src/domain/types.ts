@@ -142,8 +142,8 @@ export interface CriteriaRatings {
   salaryTransparency: number;
   environment: number;
   scheduleFlexibility: number;
-  benefits?: number;
-  jobQuality?: number;
+  benefits: number;
+  jobQuality: number;
 }
 
 export interface PostComment {
@@ -163,7 +163,7 @@ export interface CommunityPost {
   authorUniversity: string;
   authorReputationPoints?: number;
   verifiedWorker: boolean;
-  interviewedOnly?: boolean;
+  interviewedOnly: boolean;
   title: string;
   content: string;
   criteriaRatings?: CriteriaRatings;

@@ -91,6 +91,7 @@ const SAMPLE_POSTS: CommunityPost[] = [
     authorName: 'Trần Gia Bảo',
     authorUniversity: HUST_UNIVERSITY_NAME,
     verifiedWorker: true,
+    interviewedOnly: false,
     title: 'Review 3 tháng tại Highlands Tạ Quang Bửu',
     content: 'Môi trường thân thiện.',
     evidenceImages: [],

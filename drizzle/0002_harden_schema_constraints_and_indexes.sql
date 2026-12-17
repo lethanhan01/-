@@ -1,0 +1,10 @@
+ALTER TABLE "job_shifts" ALTER COLUMN "days" SET DATA TYPE "public"."weekday"[] USING "days"::"public"."weekday"[];--> statement-breakpoint
+CREATE UNIQUE INDEX "applications_job_applicant_uidx" ON "applications" USING btree ("job_id","applicant_id");--> statement-breakpoint
+CREATE INDEX "applications_applicant_submitted_idx" ON "applications" USING btree ("applicant_id","submitted_at");--> statement-breakpoint
+CREATE INDEX "company_photos_company_id_idx" ON "company_photos" USING btree ("company_id");--> statement-breakpoint
+CREATE INDEX "job_edit_history_job_id_idx" ON "job_edit_history" USING btree ("job_id");--> statement-breakpoint
+CREATE INDEX "job_shifts_job_id_idx" ON "job_shifts" USING btree ("job_id");--> statement-breakpoint
+CREATE INDEX "post_comments_post_id_idx" ON "post_comments" USING btree ("post_id");--> statement-breakpoint
+CREATE INDEX "scam_reports_company_id_idx" ON "scam_reports" USING btree ("company_id");--> statement-breakpoint
+ALTER TABLE "community_posts" ADD CONSTRAINT "community_posts_rating_range_check" CHECK (("community_posts"."rating_salary_transparency" IS NULL OR ("community_posts"."rating_salary_transparency" >= 1 AND "community_posts"."rating_salary_transparency" <= 5)) AND ("community_posts"."rating_environment" IS NULL OR ("community_posts"."rating_environment" >= 1 AND "community_posts"."rating_environment" <= 5)) AND ("community_posts"."rating_schedule_flexibility" IS NULL OR ("community_posts"."rating_schedule_flexibility" >= 1 AND "community_posts"."rating_schedule_flexibility" <= 5)) AND ("community_posts"."rating_benefits" IS NULL OR ("community_posts"."rating_benefits" >= 1 AND "community_posts"."rating_benefits" <= 5)) AND ("community_posts"."rating_job_quality" IS NULL OR ("community_posts"."rating_job_quality" >= 1 AND "community_posts"."rating_job_quality" <= 5)));--> statement-breakpoint
+ALTER TABLE "job_shifts" ADD CONSTRAINT "job_shifts_hour_range_check" CHECK ("job_shifts"."start_hour" >= 0 AND "job_shifts"."end_hour" <= 24 AND "job_shifts"."start_hour" < "job_shifts"."end_hour");

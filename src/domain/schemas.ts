@@ -37,7 +37,6 @@ export const updateProfileSchema = z.object({
   skills: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   bio: z.string().trim().max(1000).optional(),
   anchorZoneId: z.string().trim().min(1).max(64).optional(),
-  scheduleSetupCompleted: z.boolean().optional(),
 });
 
 export const busyBlockSchema = z

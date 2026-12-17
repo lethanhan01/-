@@ -75,7 +75,7 @@ describe('domain schemas', () => {
   });
 
   describe('updateProfileSchema', () => {
-    it('accepts valid profile updates and strips immutable email field', () => {
+    it('accepts valid profile updates and strips immutable email and scheduleSetupCompleted fields', () => {
       const parsed = updateProfileSchema.safeParse({
         fullName: 'Trần Văn B',
         major: 'Kỹ thuật Máy tính',
@@ -93,6 +93,7 @@ describe('domain schemas', () => {
         expect(parsed.data.fullName).toBe('Trần Văn B');
         expect(parsed.data.anchorZoneId).toBe('zone-bach-khoa-hn');
         expect('email' in parsed.data).toBe(false);
+        expect('scheduleSetupCompleted' in parsed.data).toBe(false);
       }
     });
   });

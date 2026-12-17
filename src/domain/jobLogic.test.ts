@@ -248,6 +248,7 @@ describe('jobLogic', () => {
         authorName: 'Nguyễn Văn A',
         authorUniversity: 'Đại học Bách khoa Hà Nội',
         verifiedWorker: true,
+        interviewedOnly: false,
         title: 'Môi trường ổn định',
         content: 'Lương minh bạch, quản lý hỗ trợ đổi ca thi.',
         criteriaRatings: {
@@ -270,6 +271,7 @@ describe('jobLogic', () => {
         authorName: 'Trần Thị B',
         authorUniversity: 'Đại học Bách khoa Hà Nội',
         verifiedWorker: true,
+        interviewedOnly: false,
         title: 'Ca tối hơi đông cuối tuần',
         content: 'Nhìn chung lương đúng hẹn nhưng cuối tuần khá bận.',
         criteriaRatings: {
@@ -292,6 +294,7 @@ describe('jobLogic', () => {
         authorName: 'Lê Văn C',
         authorUniversity: 'Đại học Bách khoa Hà Nội',
         verifiedWorker: false,
+        interviewedOnly: false,
         title: 'Có hỗ trợ gửi xe không?',
         content: 'Mình muốn hỏi gửi xe nhân viên có miễn phí không?',
         evidenceImages: [],

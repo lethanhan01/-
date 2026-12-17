@@ -111,6 +111,7 @@ const SAMPLE_POSTS: CommunityPost[] = [
     authorUniversity: HUST_UNIVERSITY_NAME,
     authorReputationPoints: 185,
     verifiedWorker: true,
+    interviewedOnly: false,
     title: 'Review 3 tháng pha chế tại Highlands Tạ Quang Bửu',
     content: 'Lương chuyển khoản đúng ngày 5, quản lý hỗ trợ đổi ca mùa thi.',
     criteriaRatings: {
@@ -135,6 +136,7 @@ const SAMPLE_POSTS: CommunityPost[] = [
     authorUniversity: SAMPLE_PROFILE.university,
     authorReputationPoints: SAMPLE_PROFILE.reputationPoints,
     verifiedWorker: false,
+    interviewedOnly: false,
     title: 'Hỏi kinh nghiệm đi làm ca tối quanh khu Bách Khoa',
     content: 'Ca tối 18h-22h có kịp về ký túc xá trước giờ đóng cổng không mọi người?',
     evidenceImages: [],
