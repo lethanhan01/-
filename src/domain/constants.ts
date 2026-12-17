@@ -2,6 +2,13 @@ import type { ShiftPeriod, StudentAnchorZone, Weekday } from './types';
 
 export const HUST_UNIVERSITY_NAME = 'Đại học Bách khoa Hà Nội';
 
+export const HANOI_BOUNDS = {
+  minLat: 20.5,
+  maxLat: 21.5,
+  minLng: 105.2,
+  maxLng: 106.2,
+} as const;
+
 export const ANCHOR_ZONES: StudentAnchorZone[] = [
   { id: 'zone-bach-khoa-hn', label: 'Đại học Bách khoa Hà Nội', lat: 21.0056, lng: 105.8431 },
   { id: 'zone-dong-da-hn', label: 'Chùa Bộc - Thái Hà (Đống Đa)', lat: 21.0091, lng: 105.8286 },

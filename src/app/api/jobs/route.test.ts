@@ -111,4 +111,43 @@ describe('GET /api/jobs', () => {
       syncedAt: '2026-03-01T10:00:00.000Z',
     });
   });
+
+  it('forwards paired lat/lng query params as filter.origin and rejects unpaired coordinates with 400', async () => {
+    mockRequireOnboardedUser.mockResolvedValue({
+      user: { id: USER_ID },
+      profile: { id: USER_ID, scheduleSetupCompleted: true },
+    });
+    mockGetFilteredJobsForUser.mockResolvedValue({
+      items: [],
+      anchorZone: {
+        id: 'zone-bach-khoa-hn',
+        label: 'Đại học Bách khoa Hà Nội',
+        lat: 21.0056,
+        lng: 105.8431,
+      },
+      dedupeStats: { expiredHiddenCount: 0, mergedDuplicatesCount: 0 },
+      busySchedule: { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] },
+      syncedAt: '2026-03-01T10:00:00.000Z',
+    });
+
+    const badReq = new NextRequest('http://localhost:3000/api/jobs?lat=21.0368');
+    const badRes = await GET(badReq);
+    expect(badRes.status).toBe(400);
+    expect(mockGetFilteredJobsForUser).not.toHaveBeenCalled();
+
+    const whitespaceReq = new NextRequest('http://localhost:3000/api/jobs?lat=%20&lng=105.7825');
+    const whitespaceRes = await GET(whitespaceReq);
+    expect(whitespaceRes.status).toBe(400);
+    expect(mockGetFilteredJobsForUser).not.toHaveBeenCalled();
+
+    const okReq = new NextRequest(
+      'http://localhost:3000/api/jobs?lat=21.0368&lng=105.7825&radiusKm=5'
+    );
+    const okRes = await GET(okReq);
+    expect(okRes.status).toBe(200);
+    expect(mockGetFilteredJobsForUser).toHaveBeenCalledWith(USER_ID, {
+      origin: { lat: 21.0368, lng: 105.7825 },
+      radiusKm: 5,
+    });
+  });
 });

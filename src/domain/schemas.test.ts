@@ -360,6 +360,27 @@ describe('domain schemas', () => {
         expect(parsed.data.status).toBe('urgent');
       }
     });
+
+    it('accepts paired lat/lng coordinates and rejects partial or out-of-range coordinates', () => {
+      const valid = jobsFilterQuerySchema.safeParse({
+        lat: '21.0368',
+        lng: '105.7825',
+        radiusKm: '5',
+      });
+      expect(valid.success).toBe(true);
+      if (valid.success) {
+        expect(valid.data.lat).toBe(21.0368);
+        expect(valid.data.lng).toBe(105.7825);
+      }
+
+      expect(jobsFilterQuerySchema.safeParse({ lat: '21.0368' }).success).toBe(false);
+      expect(jobsFilterQuerySchema.safeParse({ lng: '105.7825' }).success).toBe(false);
+      expect(jobsFilterQuerySchema.safeParse({ lat: '91', lng: '105.7825' }).success).toBe(false);
+      expect(jobsFilterQuerySchema.safeParse({ lat: '21.0368', lng: '181' }).success).toBe(false);
+      expect(jobsFilterQuerySchema.safeParse({ lat: 'abc', lng: '105.7825' }).success).toBe(false);
+      expect(jobsFilterQuerySchema.safeParse({ lat: '   ', lng: '105.7825' }).success).toBe(false);
+      expect(jobsFilterQuerySchema.safeParse({ lat: '21.0368', lng: '  ' }).success).toBe(false);
+    });
   });
 
   describe('signUploadRequestSchema', () => {

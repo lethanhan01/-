@@ -6,6 +6,7 @@ import {
   computePostOverallRating,
   deduplicateAndFilterJobs,
   haversineDistanceKm,
+  isWithinHanoiBounds,
   syncCompaniesWithPosts,
 } from './jobLogic';
 import type { BusyScheduleMap, CommunityPost, Company, JobShift, RawJobListing } from './types';
@@ -191,6 +192,14 @@ describe('jobLogic', () => {
     const km = haversineDistanceKm(21.0056, 105.8431, 21.0285, 105.8542);
     expect(km).toBeGreaterThan(2.5);
     expect(km).toBeLessThan(3.2);
+  });
+
+  it('checks whether coordinates fall within Hanoi bounds', () => {
+    expect(isWithinHanoiBounds(21.0056, 105.8431)).toBe(true);
+    expect(isWithinHanoiBounds(20.5, 105.2)).toBe(true);
+    expect(isWithinHanoiBounds(21.5, 106.2)).toBe(true);
+    expect(isWithinHanoiBounds(10.7769, 106.7009)).toBe(false);
+    expect(isWithinHanoiBounds(Number.NaN, 105.8431)).toBe(false);
   });
 
   it('computes overall post rating, company stats, and syncs companies with posts', () => {

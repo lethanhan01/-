@@ -1,12 +1,15 @@
 .leftPanel,
 .rightPanel {
+  min-height: 0;
+
   @media (min-width: $mantine-breakpoint-md) {
     height: calc(100dvh - rem(62px) - var(--mantine-spacing-md) - var(--mantine-spacing-xl));
     min-height: rem(520px);
   }
 }
 
-.rightPanel {
+.mapSlot {
+  flex: 1;
   min-height: 0;
 }
 

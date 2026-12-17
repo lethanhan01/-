@@ -1,0 +1,15 @@
+.sunIcon {
+  display: none;
+
+  @mixin dark {
+    display: block;
+  }
+}
+
+.moonIcon {
+  display: block;
+
+  @mixin dark {
+    display: none;
+  }
+}

@@ -32,6 +32,8 @@ export async function GET(request: NextRequest) {
   const parsedQuery = jobsFilterQuerySchema.safeParse({
     q: searchParams.get('q') ?? undefined,
     zoneId: getOptionalSearchParam(searchParams, 'zoneId'),
+    lat: getOptionalSearchParam(searchParams, 'lat'),
+    lng: getOptionalSearchParam(searchParams, 'lng'),
     radiusKm: searchParams.get('radiusKm') ?? undefined,
     minWage: searchParams.get('minWage') ?? undefined,
     minTrust: searchParams.get('minTrust') ?? undefined,
@@ -53,6 +55,9 @@ export async function GET(request: NextRequest) {
   const filter: JobsFilterInput = {
     ...(parsedQuery.data.q !== undefined ? { search: parsedQuery.data.q } : {}),
     ...(parsedQuery.data.zoneId !== undefined ? { zoneId: parsedQuery.data.zoneId } : {}),
+    ...(parsedQuery.data.lat !== undefined && parsedQuery.data.lng !== undefined
+      ? { origin: { lat: parsedQuery.data.lat, lng: parsedQuery.data.lng } }
+      : {}),
     ...(parsedQuery.data.radiusKm !== undefined ? { radiusKm: parsedQuery.data.radiusKm } : {}),
     ...(parsedQuery.data.minWage !== undefined ? { minWage: parsedQuery.data.minWage } : {}),
     ...(parsedQuery.data.minTrust !== undefined ? { minTrust: parsedQuery.data.minTrust } : {}),

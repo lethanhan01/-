@@ -29,6 +29,15 @@ export interface StudentAnchorZone {
   lng: number;
 }
 
+export interface ClientGeoPosition {
+  lat: number;
+  lng: number;
+  accuracyMeters: number | null;
+  capturedAt: string;
+}
+
+export type LocationSource = 'anchor' | 'gps';
+
 export interface StudentProfile {
   id: string;
   fullName: string;

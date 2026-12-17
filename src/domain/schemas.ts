@@ -169,7 +169,13 @@ export const sendMessageSchema = z
   });
 
 const optionalCoercedNumber = (schema: z.ZodNumber) =>
-  z.preprocess((val) => (val === '' || val === null ? undefined : val), schema.optional());
+  z.preprocess(
+    (val) =>
+      val === '' || val === null || (typeof val === 'string' && val.trim() === '')
+        ? undefined
+        : val,
+    schema.optional()
+  );
 
 const optionalBooleanQuery = z.preprocess((val) => {
   if (val === undefined || val === null || val === '') {
@@ -215,16 +221,30 @@ const optionalPeriodsQuery = z.preprocess((val) => {
   return val;
 }, z.array(shiftPeriodSchema).optional());
 
-export const jobsFilterQuerySchema = z.object({
-  q: z.string().trim().max(120).optional(),
-  zoneId: z.string().trim().min(1).max(64).optional(),
-  radiusKm: optionalCoercedNumber(z.coerce.number().min(0.5).max(50)),
-  minWage: optionalCoercedNumber(z.coerce.number().int().min(0).max(10_000_000)),
-  minTrust: optionalCoercedNumber(z.coerce.number().min(0).max(5)),
-  periods: optionalPeriodsQuery,
-  onlyMatch: optionalBooleanQuery,
-  status: jobStatusSchema.optional(),
-});
+export const jobsFilterQuerySchema = z
+  .object({
+    q: z.string().trim().max(120).optional(),
+    zoneId: z.string().trim().min(1).max(64).optional(),
+    lat: optionalCoercedNumber(z.coerce.number().finite().min(-90).max(90)),
+    lng: optionalCoercedNumber(z.coerce.number().finite().min(-180).max(180)),
+    radiusKm: optionalCoercedNumber(z.coerce.number().min(0.5).max(50)),
+    minWage: optionalCoercedNumber(z.coerce.number().int().min(0).max(10_000_000)),
+    minTrust: optionalCoercedNumber(z.coerce.number().min(0).max(5)),
+    periods: optionalPeriodsQuery,
+    onlyMatch: optionalBooleanQuery,
+    status: jobStatusSchema.optional(),
+  })
+  .superRefine((data, ctx) => {
+    const hasLat = data.lat !== undefined;
+    const hasLng = data.lng !== undefined;
+    if (hasLat !== hasLng) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Cần cung cấp đồng thời cả lat và lng',
+        path: [hasLat ? 'lng' : 'lat'],
+      });
+    }
+  });
 
 export const signUploadRequestSchema = z.discriminatedUnion('bucket', [
   z.object({

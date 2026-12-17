@@ -47,6 +47,7 @@ export interface JobsFilterInput {
   periods?: ShiftPeriod[];
   search?: string;
   zoneId?: string;
+  origin?: { lat: number; lng: number };
   status?: JobStatus;
 }
 
@@ -190,6 +191,7 @@ export async function getFilteredJobsForUser(
   const preferredZoneId = filter?.zoneId ?? profileRows[0]?.anchorZoneId ?? DEFAULT_ANCHOR_ZONE_ID;
   const anchorZone =
     zones.find((zone) => zone.id === preferredZoneId) ?? zones[0] ?? ANCHOR_ZONES[0];
+  const distanceOrigin = filter?.origin ?? { lat: anchorZone.lat, lng: anchorZone.lng };
 
   const companyById = new Map(allCompanies.map((company) => [company.id, company]));
   const items: MapJobItem[] = [];
@@ -201,8 +203,8 @@ export async function getFilteredJobsForUser(
     }
 
     const distanceKm = haversineDistanceKm(
-      anchorZone.lat,
-      anchorZone.lng,
+      distanceOrigin.lat,
+      distanceOrigin.lng,
       company.lat,
       company.lng
     );

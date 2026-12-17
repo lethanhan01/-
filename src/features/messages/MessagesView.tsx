@@ -29,6 +29,7 @@ import {
   Tooltip,
   UnstyledButton,
 } from '@mantine/core';
+import { useMounted } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import type {
   ChatMessage,
@@ -51,9 +52,10 @@ export interface MessagesViewProps {
   posts: CommunityPost[];
   contextJobIdByCompanyId: Record<string, string>;
   initialThreadId?: string;
+  initialTodayDateStr?: string;
 }
 
-function formatMessageTime(iso?: string): string {
+function formatMessageTime(iso: string | undefined, todayDateStr: string): string {
   if (!iso) {
     return '';
   }
@@ -63,8 +65,7 @@ function formatMessageTime(iso?: string): string {
   }
 
   const msgDateStr = formatDateVi(date);
-  const todayStr = formatDateVi(new Date());
-  if (msgDateStr === todayStr) {
+  if (todayDateStr && msgDateStr === todayDateStr) {
     return formatTimeVi(date);
   }
 
@@ -97,15 +98,17 @@ function mergeUniqueMessages(
 function ThreadListItem({
   thread,
   isActive,
+  todayDateStr,
   onSelect,
 }: Readonly<{
   thread: ChatThread;
   isActive: boolean;
+  todayDateStr: string;
   onSelect: () => void;
 }>) {
   const lastMsg = thread.messages.at(-1);
   const hasUnread = thread.unreadCount > 0;
-  const timeLabel = formatMessageTime(lastMsg?.sentAt);
+  const timeLabel = formatMessageTime(lastMsg?.sentAt, todayDateStr);
   const previewText = lastMsg
     ? lastMsg.text.trim() || (lastMsg.profileCard ? 'Đã gửi thẻ hồ sơ' : '')
     : 'Bắt đầu cuộc trò chuyện mới...';
@@ -211,8 +214,11 @@ export function MessagesView({
   posts,
   contextJobIdByCompanyId,
   initialThreadId,
+  initialTodayDateStr,
 }: Readonly<MessagesViewProps>) {
   const router = useRouter();
+  const mounted = useMounted();
+  const todayDateStr = initialTodayDateStr ?? (mounted ? formatDateVi(new Date()) : '');
   const [prevInitialThreads, setPrevInitialThreads] = useState<ChatThread[]>(initialThreads);
   const [threads, setThreads] = useState<ChatThread[]>(initialThreads);
   const [filterMode, setFilterMode] = useState<'all' | 'unread' | 'reviewers'>('all');
@@ -560,6 +566,7 @@ export function MessagesView({
                   key={thread.id}
                   thread={thread}
                   isActive={activeThread?.id === thread.id}
+                  todayDateStr={todayDateStr}
                   onSelect={() => handleSelectThread(thread.id)}
                 />
               ))

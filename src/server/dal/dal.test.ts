@@ -423,6 +423,128 @@ describe('DAL jobs (Review Focus #1: malformed UUID never touches Postgres)', ()
     expect(result.items[0].matchPercent).toBe(50);
     expect(result.anchorZone.id).toBe('zone-bach-khoa-hn');
   });
+
+  it('uses custom filter.origin for distance calculation, radius filtering, and sorting while preserving anchorZone', async () => {
+    const now = new Date('2026-12-17T08:00:00.000Z');
+    const future = new Date(Date.now() + 86_400_000 * 7);
+    const COMPANY_2 = '44444444-4444-4444-8444-444444444445';
+
+    const tableRows = new Map<unknown, unknown[]>([
+      [[profiles][0], [{ id: USER_A, anchorZoneId: 'zone-bach-khoa-hn' }]],
+      [anchorZones, ANCHOR_ZONES],
+      [studentBusyBlocks, []],
+      [
+        companies,
+        [
+          {
+            id: COMPANY_1,
+            name: 'Highlands Bách Khoa',
+            category: 'F&B',
+            address: '1 Đại Cồ Việt',
+            district: 'Hai Bà Trưng',
+            lat: 21.0056,
+            lng: 105.8431,
+            trustScore: 4.8,
+            reviewCount: 12,
+            mapVerified: true,
+            businessLicenseCode: '0101234567',
+            businessLicenseVerified: true,
+            warningFlag: null,
+            videoPreview: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: COMPANY_2,
+            name: 'The Coffee House Xuân Thủy',
+            category: 'F&B',
+            address: '122 Xuân Thủy',
+            district: 'Cầu Giấy',
+            lat: 21.0368,
+            lng: 105.7825,
+            trustScore: 4.6,
+            reviewCount: 9,
+            mapVerified: true,
+            businessLicenseCode: '0109999999',
+            businessLicenseVerified: true,
+            warningFlag: null,
+            videoPreview: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      ],
+      [companyPhotos, []],
+      [
+        jobListings,
+        [
+          {
+            id: JOB_1,
+            dedupeKey: 'hust-job',
+            companyId: COMPANY_1,
+            createdBy: null,
+            title: 'Barista Bách Khoa',
+            hourlyWageVnd: 32000,
+            payCycle: 'Theo tháng',
+            description: 'Gần Bách Khoa',
+            hasWrittenContract: true,
+            depositRequired: false,
+            holdIdCard: false,
+            probationNote: '',
+            sourceName: 'StudentVerified',
+            status: 'new',
+            postedAt: now,
+            updatedAt: now,
+            expiresAt: future,
+          },
+          {
+            id: JOB_2,
+            dedupeKey: 'cau-giay-job',
+            companyId: COMPANY_2,
+            createdBy: null,
+            title: 'Barista Cầu Giấy',
+            hourlyWageVnd: 32000,
+            payCycle: 'Theo tháng',
+            description: 'Gần Xuân Thủy',
+            hasWrittenContract: true,
+            depositRequired: false,
+            holdIdCard: false,
+            probationNote: '',
+            sourceName: 'StudentVerified',
+            status: 'new',
+            postedAt: now,
+            updatedAt: now,
+            expiresAt: future,
+          },
+        ],
+      ],
+      [jobShifts, []],
+      [jobEditHistory, []],
+    ]);
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
+      })),
+    });
+
+    // Origin near Cau Giay (21.0368, 105.7825) with radius 2km should return only JOB_2 (~0 km)
+    const filtered = await getFilteredJobsForUser(USER_A, {
+      origin: { lat: 21.0368, lng: 105.7825 },
+      radiusKm: 2,
+    });
+
+    expect(filtered.anchorZone.id).toBe('zone-bach-khoa-hn');
+    expect(filtered.items).toHaveLength(1);
+    expect(filtered.items[0].job.id).toBe(JOB_2);
+    expect(filtered.items[0].distanceKm).toBeLessThan(0.1);
+
+    // Without radius limit, JOB_2 (closer to origin) should be sorted before JOB_1
+    const allSorted = await getFilteredJobsForUser(USER_A, {
+      origin: { lat: 21.0368, lng: 105.7825 },
+    });
+    expect(allSorted.items.map((item) => item.job.id)).toEqual([JOB_2, JOB_1]);
+  });
 });
 
 describe('DAL messages (Review Focus #2 & #5)', () => {

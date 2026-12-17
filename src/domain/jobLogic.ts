@@ -1,3 +1,4 @@
+import { HANOI_BOUNDS } from './constants';
 import {
   BusyScheduleMap,
   CanonicalJob,
@@ -166,6 +167,18 @@ export function computeFreeSummary(busyMap: BusyScheduleMap): {
     totalFreeHours: Math.round((168 - totalBusyHours) * 100) / 100,
     freeBlocksByDay,
   };
+}
+
+export function isWithinHanoiBounds(lat: number, lng: number): boolean {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return false;
+  }
+  return (
+    lat >= HANOI_BOUNDS.minLat &&
+    lat <= HANOI_BOUNDS.maxLat &&
+    lng >= HANOI_BOUNDS.minLng &&
+    lng <= HANOI_BOUNDS.maxLng
+  );
 }
 
 export function haversineDistanceKm(

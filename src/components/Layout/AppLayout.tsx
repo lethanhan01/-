@@ -12,9 +12,7 @@ import {
   IconLogout,
   IconMapPin,
   IconMessageCircle,
-  IconMoon,
   IconShieldCheck,
-  IconSun,
   IconUser,
   IconUsers,
 } from '@tabler/icons-react';
@@ -32,7 +30,6 @@ import {
   Text,
   Tooltip,
   UnstyledButton,
-  useMantineColorScheme,
 } from '@mantine/core';
 import { useLocalStorage } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
@@ -40,6 +37,7 @@ import { REPUTATION_TOOLTIP } from '@/domain/jobLogic';
 import type { StudentProfile } from '@/domain/types';
 import { signOutAction } from '@/server/actions/auth';
 import classes from './AppLayout.module.css';
+import { ColorSchemeToggle } from './ColorSchemeToggle';
 
 export interface AppLayoutProps {
   profile: StudentProfile;
@@ -93,7 +91,6 @@ export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<A
   const pathname = usePathname() ?? '/';
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { colorScheme, toggleColorScheme } = useMantineColorScheme();
   const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>({
     key: 'svjob_sidebar_collapsed_v1',
     defaultValue: false,
@@ -104,7 +101,6 @@ export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<A
   const displayUniversity = profile.university;
   const avatarInitial = displayName.trim().slice(0, 1).toUpperCase() || 'U';
   const currentProfileTab = resolveProfileTab(pathname, searchParams?.get('tab') ?? null);
-  const isDark = colorScheme === 'dark';
 
   const handleLogout = async () => {
     if (isSigningOut) {
@@ -170,16 +166,7 @@ export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<A
           </Group>
 
           <Group gap="xs" wrap="nowrap">
-            <Tooltip label={isDark ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối'}>
-              <ActionIcon
-                variant="default"
-                size="md"
-                aria-label="Đổi chế độ màu sáng tối"
-                onClick={() => toggleColorScheme()}
-              >
-                {isDark ? <IconSun size={17} /> : <IconMoon size={17} />}
-              </ActionIcon>
-            </Tooltip>
+            <ColorSchemeToggle />
 
             <Menu position="bottom-end" width={250} shadow="md">
               <Menu.Target>

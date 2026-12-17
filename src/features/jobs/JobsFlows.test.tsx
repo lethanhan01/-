@@ -1,6 +1,7 @@
+import { StrictMode } from 'react';
 import { render, screen, userEvent, waitFor, within } from '@test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Box } from '@mantine/core';
+import { Box, Button } from '@mantine/core';
 import { Notifications, notifications } from '@mantine/notifications';
 import { HUST_UNIVERSITY_NAME } from '@/domain/constants';
 import type { JobScheduleMatch } from '@/domain/jobLogic';
@@ -65,15 +66,33 @@ vi.mock('@/components/Map/JobOpenMapDynamic', () => ({
   JobOpenMapDynamic: ({
     items,
     selectedJobId,
+    locationSource,
+    onLocateClick,
+    onSwitchToAnchor,
   }: {
     items: MapJobItem[];
     selectedJobId: string | null;
+    locationSource?: 'anchor' | 'gps';
+    onLocateClick?: () => void;
+    onSwitchToAnchor?: () => void;
   }) => (
     <Box
       data-testid="job-open-map-mock"
       data-count={String(items.length)}
       data-selected-job-id={selectedJobId ?? ''}
-    />
+      data-location-source={locationSource ?? 'anchor'}
+    >
+      {onLocateClick ? (
+        <Button type="button" onClick={onLocateClick}>
+          Định vị thử nghiệm
+        </Button>
+      ) : null}
+      {onSwitchToAnchor ? (
+        <Button type="button" onClick={onSwitchToAnchor}>
+          Chuyển neo thử nghiệm
+        </Button>
+      ) : null}
+    </Box>
   ),
 }));
 
@@ -309,6 +328,15 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     notifications.clean();
+    window.sessionStorage.clear();
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: undefined,
+    });
+    Object.defineProperty(navigator, 'permissions', {
+      configurable: true,
+      value: undefined,
+    });
   });
 
   afterEach(() => {
@@ -388,6 +416,144 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
     expect(await screen.findByText(/Đã đồng bộ dữ liệu việc làm/i)).toBeInTheDocument();
+  });
+
+  it('MH-01 GPS: fetches /api/jobs with lat/lng on locate, shows error toast on permission denial, and handles out-of-Hanoi alert actions', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      return new Response(
+        JSON.stringify({
+          items: [SAMPLE_MAP_ITEMS[0]],
+          anchorZone: SAMPLE_ANCHOR_ZONE,
+          dedupeStats: SAMPLE_DEDUPE_STATS,
+          syncedAt: '2026-04-10T09:40:00.000Z',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    // 1. Permission denied shows notification and does not call /api/jobs
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: vi.fn((_ok: PositionCallback, errCb?: PositionErrorCallback) => {
+          errCb?.({
+            code: 1,
+            message: 'Denied',
+            PERMISSION_DENIED: 1,
+            POSITION_UNAVAILABLE: 2,
+            TIMEOUT: 3,
+          });
+        }),
+      },
+    });
+
+    const { unmount } = render(
+      <>
+        <Notifications />
+        <JobsMapView
+          initialItems={SAMPLE_MAP_ITEMS}
+          anchorZone={SAMPLE_ANCHOR_ZONE}
+          dedupeStats={SAMPLE_DEDUPE_STATS}
+          initialSyncedAt="2026-04-10T09:00:00.000Z"
+        />
+      </>
+    );
+
+    await user.click(screen.getByRole('button', { name: /Định vị thử nghiệm/i }));
+    expect(await screen.findByText(/Chưa cấp quyền truy cập vị trí/i)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+    unmount();
+
+    // 2. Out-of-Hanoi GPS position fetches /api/jobs with lat/lng, renders warning Alert with 1-click actions
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: vi.fn((success: PositionCallback) => {
+          success({
+            coords: {
+              latitude: 10.7769,
+              longitude: 106.7009,
+              accuracy: 30,
+              altitude: null,
+              altitudeAccuracy: null,
+              heading: null,
+              speed: null,
+              toJSON: () => ({}),
+            },
+            timestamp: Date.now(),
+            toJSON: () => ({}),
+          });
+        }),
+      },
+    });
+
+    render(
+      <>
+        <Notifications />
+        <JobsMapView
+          initialItems={SAMPLE_MAP_ITEMS}
+          anchorZone={SAMPLE_ANCHOR_ZONE}
+          dedupeStats={SAMPLE_DEDUPE_STATS}
+          initialSyncedAt="2026-04-10T09:00:00.000Z"
+        />
+      </>
+    );
+
+    await user.click(screen.getByRole('button', { name: /Định vị thử nghiệm/i }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringMatching(/^\/api\/jobs\?.*lat=10\.7769.*lng=106\.7009/),
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      );
+    });
+
+    expect(
+      await screen.findByText(/Vị trí hiện tại của bạn nằm ngoài khu vực Hà Nội/i)
+    ).toBeInTheDocument();
+
+    // Clicking "Xem toàn Hà Nội" removes radiusKm from /api/jobs query
+    await user.click(screen.getByRole('button', { name: /Xem toàn Hà Nội/i }));
+    await waitFor(() => {
+      const lastUrl = String(fetchMock.mock.calls.at(-1)?.[0] ?? '');
+      expect(lastUrl).not.toContain('radiusKm=');
+      expect(lastUrl).toContain('lat=10.7769');
+    });
+
+    // Clicking "Dùng khu vực neo" switches back to anchor and omits lat/lng
+    await user.click(screen.getByRole('button', { name: /Dùng khu vực neo/i }));
+    await waitFor(() => {
+      const lastUrl = String(fetchMock.mock.calls.at(-1)?.[0] ?? '');
+      expect(lastUrl).not.toContain('lat=');
+      expect(lastUrl).not.toContain('lng=');
+    });
+    expect(screen.getByTestId('job-open-map-mock')).toHaveAttribute(
+      'data-location-source',
+      'anchor'
+    );
+  });
+
+  it('MH-01 StrictMode: does not trigger redundant /api/jobs fetch on initial SSR mount without GPS', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <StrictMode>
+        <JobsMapView
+          initialItems={SAMPLE_MAP_ITEMS}
+          anchorZone={SAMPLE_ANCHOR_ZONE}
+          dedupeStats={SAMPLE_DEDUPE_STATS}
+          initialSyncedAt="2026-04-10T09:00:00.000Z"
+        />
+      </StrictMode>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Danh sách việc làm (2)')).toBeInTheDocument();
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('MH-03 & MH-06 RSC: invokes notFound() without calling DB on malformed jobId UUID', async () => {
