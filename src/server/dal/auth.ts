@@ -1,0 +1,181 @@
+import 'server-only';
+
+import { eq } from 'drizzle-orm';
+import { redirect } from 'next/navigation';
+import { cache } from 'react';
+import { HUST_UNIVERSITY_NAME } from '@/domain/constants';
+import { uuidSchema } from '@/domain/schemas';
+import type { StudentProfile } from '@/domain/types';
+import { isSupabaseConfigured } from '@/lib/env';
+import { getDb } from '@/server/db';
+import { profiles, type ProfileRow } from '@/server/db/schema';
+import { createSupabaseServerClient } from '@/server/supabase/server';
+import { ForbiddenError, UnauthorizedError } from './errors';
+
+const DEFAULT_ANCHOR_ZONE_ID = 'zone-bach-khoa-hn';
+
+export interface SessionAuthUser {
+  id: string;
+  email: string;
+  emailConfirmedAt: string | null;
+  userMetadata: Record<string, unknown>;
+}
+
+function readMetadataString(
+  metadata: Record<string, unknown>,
+  keys: readonly string[],
+  fallback: string
+): string {
+  for (const key of keys) {
+    const value = metadata[key];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return fallback;
+}
+
+function mapProfileRow(row: ProfileRow): StudentProfile {
+  return {
+    id: row.id,
+    fullName: row.fullName,
+    university: row.university,
+    major: row.major,
+    yearLabel: row.yearLabel,
+    phone: row.phone,
+    email: row.email,
+    skills: row.skills ?? [],
+    bio: row.bio,
+    reputationPoints: row.reputationPoints,
+    verifiedStudent: row.verifiedStudent,
+    anchorZoneId: row.anchorZoneId,
+    scheduleSetupCompleted: row.scheduleSetupCompleted,
+  };
+}
+
+export function isVerifiedStudentEmail(email: string, emailConfirmedAt: string | null): boolean {
+  return email.trim().toLowerCase().endsWith('.edu.vn') && Boolean(emailConfirmedAt);
+}
+
+export const getSessionUser = cache(async (): Promise<SessionAuthUser | null> => {
+  if (!isSupabaseConfigured()) {
+    return null;
+  }
+
+  try {
+    const supabase = await createSupabaseServerClient();
+    const { data, error } = await supabase.auth.getUser();
+    if (error || !data.user) {
+      return null;
+    }
+
+    return {
+      id: data.user.id,
+      email: (data.user.email ?? '').trim().toLowerCase(),
+      emailConfirmedAt: data.user.email_confirmed_at ?? null,
+      userMetadata: (data.user.user_metadata ?? {}) as Record<string, unknown>,
+    };
+  } catch {
+    return null;
+  }
+});
+
+export async function getOrCreateProfile(authUser: SessionAuthUser): Promise<StudentProfile> {
+  if (!uuidSchema.safeParse(authUser.id).success) {
+    throw new UnauthorizedError('Invalid authenticated user identifier');
+  }
+
+  const db = getDb();
+  const email = authUser.email.trim().toLowerCase();
+  const verifiedStudent = isVerifiedStudentEmail(email, authUser.emailConfirmedAt);
+
+  const [existing] = await db.select().from(profiles).where(eq(profiles.id, authUser.id)).limit(1);
+
+  if (existing) {
+    if (!existing.verifiedStudent && verifiedStudent) {
+      await db
+        .update(profiles)
+        .set({ verifiedStudent: true, updatedAt: new Date() })
+        .where(eq(profiles.id, authUser.id));
+      return mapProfileRow({ ...existing, verifiedStudent: true });
+    }
+    return mapProfileRow(existing);
+  }
+
+  const metadata = authUser.userMetadata ?? {};
+  const defaultName = email.includes('@') ? email.split('@')[0] : 'Sinh viên mới';
+
+  const fullName = readMetadataString(metadata, ['full_name', 'fullName', 'name'], defaultName);
+  const university = readMetadataString(metadata, ['university'], HUST_UNIVERSITY_NAME);
+  const major = readMetadataString(metadata, ['major'], 'Chưa cập nhật');
+  const yearLabel = readMetadataString(metadata, ['year_label', 'yearLabel'], 'Sinh viên');
+  const phone = readMetadataString(metadata, ['phone'], '');
+
+  await db
+    .insert(profiles)
+    .values({
+      id: authUser.id,
+      fullName,
+      university,
+      major,
+      yearLabel,
+      phone,
+      email,
+      verifiedStudent,
+      anchorZoneId: DEFAULT_ANCHOR_ZONE_ID,
+      scheduleSetupCompleted: false,
+    })
+    .onConflictDoNothing();
+
+  const [created] = await db.select().from(profiles).where(eq(profiles.id, authUser.id)).limit(1);
+  if (!created) {
+    throw new Error(`Unable to load or create profile for user ${authUser.id}`);
+  }
+
+  return mapProfileRow(created);
+}
+
+export const getCurrentProfile = cache(
+  async (): Promise<{ user: SessionAuthUser; profile: StudentProfile } | null> => {
+    const user = await getSessionUser();
+    if (!user) {
+      return null;
+    }
+
+    const profile = await getOrCreateProfile(user);
+    return { user, profile };
+  }
+);
+
+export async function requireAuth(opts?: {
+  mode?: 'redirect' | 'throw';
+}): Promise<SessionAuthUser> {
+  const mode = opts?.mode ?? 'redirect';
+  const user = await getSessionUser();
+
+  if (!user) {
+    if (mode === 'throw') {
+      throw new UnauthorizedError();
+    }
+    redirect('/login');
+  }
+
+  return user;
+}
+
+export async function requireOnboardedUser(opts?: {
+  mode?: 'redirect' | 'throw';
+}): Promise<{ user: SessionAuthUser; profile: StudentProfile }> {
+  const mode = opts?.mode ?? 'redirect';
+  const user = await requireAuth({ mode });
+  const profile = await getOrCreateProfile(user);
+
+  if (!profile.scheduleSetupCompleted) {
+    if (mode === 'throw') {
+      throw new ForbiddenError('SCHEDULE_SETUP_REQUIRED');
+    }
+    redirect('/schedule/setup');
+  }
+
+  return { user, profile };
+}

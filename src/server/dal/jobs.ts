@@ -1,0 +1,329 @@
+import 'server-only';
+
+import { eq, inArray } from 'drizzle-orm';
+import { ANCHOR_ZONES } from '@/domain/constants';
+import {
+  computeJobScheduleMatch,
+  deduplicateAndFilterJobs,
+  haversineDistanceKm,
+  type JobScheduleMatch,
+} from '@/domain/jobLogic';
+import { uuidSchema } from '@/domain/schemas';
+import type {
+  ApplicationRecord,
+  BusyScheduleMap,
+  CanonicalJob,
+  CommunityPost,
+  Company,
+  DedupeStats,
+  JobShift,
+  JobStatus,
+  MapJobItem,
+  RawJobListing,
+  ShiftPeriod,
+  StudentAnchorZone,
+} from '@/domain/types';
+import { getDb } from '@/server/db';
+import {
+  jobEditHistory,
+  jobListings,
+  jobShifts,
+  profiles,
+  type JobEditHistoryRow,
+  type JobListingRow,
+  type JobShiftRow,
+} from '@/server/db/schema';
+import { getExistingApplicationForJob } from './applications';
+import { getCommunityPostsByCompanyId, loadCompaniesWithPhotos } from './community';
+import { getAnchorZones, getBusyScheduleByUserId } from './profile';
+
+const DEFAULT_ANCHOR_ZONE_ID = 'zone-bach-khoa-hn';
+
+export interface JobsFilterInput {
+  radiusKm?: number;
+  minWage?: number;
+  minTrust?: number;
+  onlyMatchingSchedule?: boolean;
+  periods?: ShiftPeriod[];
+  search?: string;
+  zoneId?: string;
+  status?: JobStatus;
+}
+
+export interface JobDetailPayload {
+  job: CanonicalJob;
+  company: Company;
+  shifts: JobShift[];
+  scheduleMatch: JobScheduleMatch;
+  companyPosts: CommunityPost[];
+  existingApplication: ApplicationRecord | null;
+  allCompanies: Company[];
+}
+
+function normalizeSearchToken(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function mapRawJobListing(
+  row: JobListingRow,
+  shifts: JobShiftRow[],
+  history: JobEditHistoryRow[]
+): RawJobListing {
+  return {
+    id: row.id,
+    dedupeKey: row.dedupeKey,
+    companyId: row.companyId,
+    title: row.title,
+    hourlyWageVnd: row.hourlyWageVnd,
+    payCycle: row.payCycle,
+    shifts: shifts.map((shift) => ({
+      id: shift.id,
+      label: shift.label,
+      days: shift.days,
+      startHour: shift.startHour,
+      endHour: shift.endHour,
+      period: shift.period,
+    })),
+    description: row.description,
+    contractTerms: {
+      hasWrittenContract: row.hasWrittenContract,
+      depositRequired: row.depositRequired,
+      holdIdCard: row.holdIdCard,
+      probationNote: row.probationNote,
+    },
+    sourceName: row.sourceName,
+    status: row.status,
+    postedAt: row.postedAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    expiresAt: row.expiresAt.toISOString(),
+    editHistory: [...history]
+      .sort((a, b) => a.editedAt.getTime() - b.editedAt.getTime())
+      .map((entry) => ({
+        at: entry.editedAt.toISOString(),
+        note: entry.note,
+      })),
+  };
+}
+
+function matchesSearchQuery(job: CanonicalJob, company: Company, rawQuery: string): boolean {
+  const query = normalizeSearchToken(rawQuery);
+  if (!query) {
+    return true;
+  }
+
+  const haystack = normalizeSearchToken(
+    `${job.title} ${company.name} ${company.category} ${company.district} ${company.address}`
+  );
+  return haystack.includes(query);
+}
+
+export async function getFilteredJobsForUser(
+  userId: string,
+  filter?: JobsFilterInput
+): Promise<{
+  items: MapJobItem[];
+  anchorZone: StudentAnchorZone;
+  dedupeStats: DedupeStats;
+  busySchedule: BusyScheduleMap;
+  syncedAt: string;
+}> {
+  const db = getDb();
+  const hasValidUserId = uuidSchema.safeParse(userId).success;
+
+  const [profileRows, zones, busySchedule, allCompanies, listingRows] = await Promise.all([
+    hasValidUserId
+      ? db
+          .select({ anchorZoneId: profiles.anchorZoneId })
+          .from(profiles)
+          .where(eq(profiles.id, userId))
+          .limit(1)
+      : Promise.resolve([]),
+    getAnchorZones(),
+    getBusyScheduleByUserId(userId),
+    loadCompaniesWithPhotos(db),
+    db.select().from(jobListings),
+  ]);
+
+  const listingIds = listingRows.map((row) => row.id);
+  const [shiftRows, historyRows] =
+    listingIds.length > 0
+      ? await Promise.all([
+          db.select().from(jobShifts).where(inArray(jobShifts.jobId, listingIds)),
+          db.select().from(jobEditHistory).where(inArray(jobEditHistory.jobId, listingIds)),
+        ])
+      : [[], []];
+
+  const shiftsByJobId = new Map<string, JobShiftRow[]>();
+  for (const shift of shiftRows) {
+    const existing = shiftsByJobId.get(shift.jobId);
+    if (existing) {
+      existing.push(shift);
+    } else {
+      shiftsByJobId.set(shift.jobId, [shift]);
+    }
+  }
+
+  const historyByJobId = new Map<string, JobEditHistoryRow[]>();
+  for (const entry of historyRows) {
+    const existing = historyByJobId.get(entry.jobId);
+    if (existing) {
+      existing.push(entry);
+    } else {
+      historyByJobId.set(entry.jobId, [entry]);
+    }
+  }
+
+  const rawJobs: RawJobListing[] = listingRows.map((row) =>
+    mapRawJobListing(row, shiftsByJobId.get(row.id) ?? [], historyByJobId.get(row.id) ?? [])
+  );
+
+  const {
+    jobs: canonicalJobs,
+    expiredHiddenCount,
+    mergedDuplicatesCount,
+  } = deduplicateAndFilterJobs(rawJobs);
+
+  const preferredZoneId = filter?.zoneId ?? profileRows[0]?.anchorZoneId ?? DEFAULT_ANCHOR_ZONE_ID;
+  const anchorZone =
+    zones.find((zone) => zone.id === preferredZoneId) ?? zones[0] ?? ANCHOR_ZONES[0];
+
+  const companyById = new Map(allCompanies.map((company) => [company.id, company]));
+  const items: MapJobItem[] = [];
+
+  for (const job of canonicalJobs) {
+    const company = companyById.get(job.companyId);
+    if (!company) {
+      continue;
+    }
+
+    const distanceKm = haversineDistanceKm(
+      anchorZone.lat,
+      anchorZone.lng,
+      company.lat,
+      company.lng
+    );
+
+    if (filter?.radiusKm !== undefined && filter.radiusKm > 0 && distanceKm > filter.radiusKm) {
+      continue;
+    }
+    if (filter?.minWage !== undefined && job.hourlyWageVnd < filter.minWage) {
+      continue;
+    }
+    if (filter?.minTrust !== undefined && company.trustScore < filter.minTrust) {
+      continue;
+    }
+    if (filter?.status && job.status !== filter.status) {
+      continue;
+    }
+    if (
+      filter?.periods &&
+      filter.periods.length > 0 &&
+      !job.shifts.some((shift) => filter.periods!.includes(shift.period))
+    ) {
+      continue;
+    }
+    if (filter?.search && !matchesSearchQuery(job, company, filter.search)) {
+      continue;
+    }
+
+    const scheduleMatch = computeJobScheduleMatch(job.shifts, busySchedule);
+    if (filter?.onlyMatchingSchedule && !scheduleMatch.isMatch) {
+      continue;
+    }
+
+    items.push({
+      job,
+      company,
+      distanceKm,
+      matchPercent: scheduleMatch.matchPercent,
+    });
+  }
+
+  items.sort((a, b) => {
+    if (b.matchPercent !== a.matchPercent) {
+      return b.matchPercent - a.matchPercent;
+    }
+    return a.distanceKm - b.distanceKm;
+  });
+
+  return {
+    items,
+    anchorZone,
+    dedupeStats: {
+      expiredHiddenCount,
+      mergedDuplicatesCount,
+    },
+    busySchedule,
+    syncedAt: new Date().toISOString(),
+  };
+}
+
+export async function getJobDetailById(
+  userId: string,
+  jobId: string
+): Promise<JobDetailPayload | null> {
+  if (!uuidSchema.safeParse(jobId).success) {
+    return null;
+  }
+
+  const db = getDb();
+  const [targetRow] = await db.select().from(jobListings).where(eq(jobListings.id, jobId)).limit(1);
+
+  if (!targetRow) {
+    return null;
+  }
+
+  const [
+    siblingRows,
+    shiftRows,
+    historyRows,
+    allCompanies,
+    busySchedule,
+    companyPosts,
+    existingApplication,
+  ] = await Promise.all([
+    db.select().from(jobListings).where(eq(jobListings.dedupeKey, targetRow.dedupeKey)),
+    db.select().from(jobShifts).where(eq(jobShifts.jobId, targetRow.id)),
+    db.select().from(jobEditHistory).where(eq(jobEditHistory.jobId, targetRow.id)),
+    loadCompaniesWithPhotos(db),
+    getBusyScheduleByUserId(userId),
+    getCommunityPostsByCompanyId(userId, targetRow.companyId),
+    getExistingApplicationForJob(userId, targetRow.id),
+  ]);
+
+  const company = allCompanies.find((item) => item.id === targetRow.companyId);
+  if (!company) {
+    return null;
+  }
+
+  const nowMs = Date.now();
+  const activeSiblings = siblingRows.filter((row) => {
+    const expiresMs = row.expiresAt.getTime();
+    return Number.isNaN(expiresMs) || expiresMs > nowMs || row.id === targetRow.id;
+  });
+  const canonicalGroup = activeSiblings.length > 0 ? activeSiblings : [targetRow];
+  const mergedSources = Array.from(new Set(canonicalGroup.map((row) => row.sourceName)));
+
+  const rawJob = mapRawJobListing(targetRow, shiftRows, historyRows);
+  const job: CanonicalJob = {
+    ...rawJob,
+    mergedSources,
+    duplicateCount: canonicalGroup.length,
+  };
+
+  const scheduleMatch = computeJobScheduleMatch(job.shifts, busySchedule);
+
+  return {
+    job,
+    company,
+    shifts: job.shifts,
+    scheduleMatch,
+    companyPosts,
+    existingApplication,
+    allCompanies,
+  };
+}

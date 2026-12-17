@@ -1,0 +1,303 @@
+import { fireEvent, render, screen, userEvent, waitFor } from '@test-utils';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Notifications } from '@mantine/notifications';
+import type { Company } from '@/domain/types';
+
+const mockRouter = vi.hoisted(() => ({
+  refresh: vi.fn(),
+  push: vi.fn(),
+  replace: vi.fn(),
+}));
+
+const mockCreatePostAction = vi.hoisted(() => vi.fn());
+const mockShareTrustedJobAction = vi.hoisted(() => vi.fn());
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => mockRouter,
+}));
+
+vi.mock('@/server/actions/community', () => ({
+  createPostAction: mockCreatePostAction,
+}));
+
+vi.mock('@/server/actions/jobs', () => ({
+  shareTrustedJobAction: mockShareTrustedJobAction,
+}));
+
+import { PostComposerModal, type ComposerMode } from './PostComposerModal';
+
+const COMPANY_1_ID = '11111111-1111-4111-8111-111111111111';
+const COMPANY_2_ID = '22222222-2222-4222-8222-222222222222';
+
+const SAMPLE_COMPANIES: Company[] = [
+  {
+    id: COMPANY_1_ID,
+    name: 'Highlands Coffee Tạ Quang Bửu',
+    category: 'F&B - Cà phê',
+    address: '15 Tạ Quang Bửu, Hai Bà Trưng, Hà Nội',
+    district: 'Hai Bà Trưng',
+    lat: 21.0049,
+    lng: 105.8467,
+    trustScore: 4.7,
+    reviewCount: 18,
+    mapVerified: true,
+    businessLicenseCode: '0101234567',
+    businessLicenseVerified: true,
+    warningFlag: null,
+    photos: [],
+  },
+  {
+    id: COMPANY_2_ID,
+    name: 'Circle K Giải Phóng',
+    category: 'Cửa hàng tiện lợi',
+    address: '89 Giải Phóng, Hai Bà Trưng, Hà Nội',
+    district: 'Hai Bà Trưng',
+    lat: 21.0021,
+    lng: 105.8412,
+    trustScore: 4.4,
+    reviewCount: 12,
+    mapVerified: true,
+    businessLicenseCode: '0109876543',
+    businessLicenseVerified: true,
+    warningFlag: null,
+    photos: [],
+  },
+];
+
+function renderModal(props?: {
+  initialMode?: ComposerMode;
+  prefillCompanyId?: string;
+  onClose?: () => void;
+  onCreated?: () => void;
+}) {
+  const onClose = props?.onClose ?? vi.fn();
+  const onCreated = props?.onCreated ?? vi.fn();
+
+  const view = render(
+    <>
+      <Notifications />
+      <PostComposerModal
+        opened
+        onClose={onClose}
+        companies={SAMPLE_COMPANIES}
+        prefillCompanyId={props?.prefillCompanyId}
+        initialMode={props?.initialMode}
+        onCreated={onCreated}
+      />
+    </>
+  );
+
+  return { ...view, onClose, onCreated };
+}
+
+describe('PostComposerModal', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCreatePostAction.mockResolvedValue({ ok: true, data: { postId: 'post-123' } });
+    mockShareTrustedJobAction.mockResolvedValue({
+      ok: true,
+      data: { jobId: 'job-123', companyId: COMPANY_1_ID },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('renders all 3 modes in SegmentedControl and switches between forms', async () => {
+    const user = userEvent.setup();
+    renderModal();
+
+    expect(screen.getByText('Đánh giá công ty')).toBeInTheDocument();
+    expect(screen.getByText('Hỏi đáp / Cảnh báo')).toBeInTheDocument();
+    expect(screen.getByText('Chia sẻ tin uy tín')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Đăng đánh giá' })).toBeInTheDocument();
+
+    await user.click(screen.getByText('Hỏi đáp / Cảnh báo'));
+    expect(screen.getByRole('button', { name: 'Đăng lên bảng tin' })).toBeInTheDocument();
+
+    await user.click(screen.getByText('Chia sẻ tin uy tín'));
+    expect(screen.getByRole('button', { name: /Chia sẻ lên Bản đồ/i })).toBeInTheDocument();
+  });
+
+  it('validates all 5 required star ratings and uploads evidence via 2-step signed URL on Review submit', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/uploads/sign') {
+        return new Response(
+          JSON.stringify({
+            path: 'user-1/evidence-001.png',
+            signedUrl: 'https://storage.supabase.co/upload/signed/evidence-001.png',
+            token: 'tok-1',
+            publicUrl: 'https://storage.supabase.co/public/evidence-images/user-1/evidence-001.png',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url === 'https://storage.supabase.co/upload/signed/evidence-001.png') {
+        return new Response(null, { status: 200 });
+      }
+      return new Response('Not Found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { onClose, onCreated } = renderModal({ prefillCompanyId: COMPANY_1_ID });
+
+    fireEvent.change(screen.getByLabelText(/Tiêu đề/i), {
+      target: { value: 'Trải nghiệm 3 tháng làm ca tối rất minh bạch' },
+    });
+    fireEvent.change(screen.getByLabelText(/Nội dung đánh giá/i), {
+      target: {
+        value: 'Quản lý hỗ trợ đổi ca mùa thi, lương trả đúng ngày mùng 5 hàng tháng.',
+      },
+    });
+
+    // Submitting without 5 star ratings must fail client-side validation
+    await user.click(screen.getByRole('button', { name: 'Đăng đánh giá' }));
+    expect(mockCreatePostAction).not.toHaveBeenCalled();
+    expect(screen.getAllByText('Vui lòng chọn từ 1 đến 5 sao').length).toBeGreaterThanOrEqual(1);
+
+    // Upload 1 evidence image via Dropzone input
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement | null;
+    expect(fileInput).not.toBeNull();
+    const file = new File(['fake-png-bytes'], 'bang-luong.png', { type: 'image/png' });
+    await user.upload(fileInput!, file);
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/uploads/sign',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            bucket: 'evidence-images',
+            fileName: 'bang-luong.png',
+            contentType: 'image/png',
+            sizeBytes: file.size,
+          }),
+        })
+      );
+    });
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        'https://storage.supabase.co/upload/signed/evidence-001.png',
+        expect.objectContaining({
+          method: 'PUT',
+          headers: { 'Content-Type': 'image/png' },
+          body: file,
+        })
+      );
+    });
+
+    expect(await screen.findByText('1/3 ảnh')).toBeInTheDocument();
+
+    // Select all 5 star criteria ratings via Mantine Rating's label elements
+    const dialog = screen.getByRole('dialog');
+    const selectStar = async (label: string, star: number) => {
+      const radio = screen.getByRole('radio', { name: `${label}: ${star} sao` });
+      const starLabel = dialog.querySelector(`label[for="${radio.id}"]`);
+      if (!starLabel) {
+        throw new Error(`Missing label for ${label}: ${star}`);
+      }
+      await user.click(starLabel);
+    };
+
+    await selectStar('Minh bạch lương', 5);
+    await selectStar('Môi trường', 4);
+    await selectStar('Linh hoạt lịch', 5);
+    await selectStar('Chế độ & Đãi ngộ', 4);
+    await selectStar('Chất lượng công việc', 5);
+
+    await user.click(screen.getByRole('button', { name: 'Đăng đánh giá' }));
+
+    await waitFor(() => {
+      expect(mockCreatePostAction).toHaveBeenCalledWith({
+        type: 'review',
+        companyId: COMPANY_1_ID,
+        title: 'Trải nghiệm 3 tháng làm ca tối rất minh bạch',
+        content: 'Quản lý hỗ trợ đổi ca mùa thi, lương trả đúng ngày mùng 5 hàng tháng.',
+        verifiedWorker: true,
+        interviewedOnly: false,
+        criteriaRatings: {
+          salaryTransparency: 5,
+          environment: 4,
+          scheduleFlexibility: 5,
+          benefits: 4,
+          jobQuality: 5,
+        },
+        evidenceImages: ['user-1/evidence-001.png'],
+      });
+    });
+
+    expect(onCreated).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('submits Q&A post via createPostAction with type question', async () => {
+    const user = userEvent.setup();
+    const { onClose, onCreated } = renderModal({ initialMode: 'qa' });
+
+    await user.type(
+      screen.getByLabelText(/Tiêu đề/i),
+      'Làm ca tối quanh khu Bách Khoa có an toàn không?'
+    );
+    await user.type(
+      screen.getByLabelText(/Nội dung chi tiết/i),
+      'Mình muốn hỏi kinh nghiệm các bạn làm ca tối tới 22h quanh Tạ Quang Bửu.'
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Đăng lên bảng tin' }));
+
+    await waitFor(() => {
+      expect(mockCreatePostAction).toHaveBeenCalledWith({
+        type: 'question',
+        companyId: undefined,
+        title: 'Làm ca tối quanh khu Bách Khoa có an toàn không?',
+        content: 'Mình muốn hỏi kinh nghiệm các bạn làm ca tối tới 22h quanh Tạ Quang Bửu.',
+        evidenceImages: [],
+      });
+    });
+
+    expect(onCreated).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('submits Share Trusted Job form via shareTrustedJobAction', async () => {
+    const user = userEvent.setup();
+    const { onClose, onCreated } = renderModal({
+      initialMode: 'share',
+      prefillCompanyId: COMPANY_1_ID,
+    });
+
+    await user.type(screen.getByLabelText(/Vị trí tuyển dụng/i), 'Phục vụ ca tối cuối tuần');
+    await user.type(
+      screen.getByLabelText(/Mô tả công việc & điều kiện minh bạch/i),
+      'Không thu phí cọc, không giữ CCCD, lương chuyển khoản đúng hẹn.'
+    );
+
+    await user.click(screen.getByRole('button', { name: /Chia sẻ lên Bản đồ/i }));
+
+    await waitFor(() => {
+      expect(mockShareTrustedJobAction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          companyId: COMPANY_1_ID,
+          address: SAMPLE_COMPANIES[0].address,
+          district: SAMPLE_COMPANIES[0].district,
+          lat: SAMPLE_COMPANIES[0].lat,
+          lng: SAMPLE_COMPANIES[0].lng,
+          title: 'Phục vụ ca tối cuối tuần',
+          hourlyWageVnd: 32000,
+          shiftPeriods: ['evening'],
+          description: 'Không thu phí cọc, không giữ CCCD, lương chuyển khoản đúng hẹn.',
+        })
+      );
+    });
+
+    expect(onCreated).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+  });
+});
