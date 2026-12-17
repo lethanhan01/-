@@ -238,6 +238,12 @@ describe('ProfileScheduleView (MH-02)', () => {
         ])
       );
     });
+
+    // Reject image uploads (no simulated OCR)
+    const imageFile = new File(['fake-png'], 'tkb.png', { type: 'image/png' });
+    await user.upload(fileInput!, imageFile);
+    expect(screen.queryByText(/Kết quả đọc thời khóa biểu/i)).not.toBeInTheDocument();
+    expect(mockSaveBusyScheduleAction).toHaveBeenCalledTimes(2);
   });
 
   it('displays history with deterministic dates and fetches signed CV URL via /api/uploads/cv-url', async () => {

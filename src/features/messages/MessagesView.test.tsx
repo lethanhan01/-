@@ -437,4 +437,26 @@ describe('MessagesView (MH-05)', () => {
     expect(screen.getAllByText('22:30').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('16/12')).toBeInTheDocument();
   });
+
+  it('displays Chưa có đánh giá in context banner when company has 0 reviews', () => {
+    const unreviewedCompany: Company = {
+      ...SAMPLE_COMPANIES[0],
+      trustScore: 0,
+      reviewCount: 0,
+    };
+
+    render(
+      <MessagesView
+        profile={SAMPLE_PROFILE}
+        initialThreads={SAMPLE_THREADS}
+        companies={[unreviewedCompany]}
+        posts={SAMPLE_POSTS}
+        contextJobIdByCompanyId={{ [COMPANY_1_ID]: JOB_1_ID }}
+        initialTodayDateStr="17/12/2026"
+      />
+    );
+
+    expect(screen.getByText(`${unreviewedCompany.name} • Chưa có đánh giá`)).toBeInTheDocument();
+    expect(screen.queryByText(/0\.0 ★/)).not.toBeInTheDocument();
+  });
 });

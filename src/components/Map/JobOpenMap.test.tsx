@@ -290,7 +290,12 @@ describe('JobOpenMap', () => {
 
     const { container } = render(
       <JobOpenMap
-        center={{ id: 'zone-bach-khoa-hn', label: 'ĐH Bách khoa Hà Nội', lat: 21.0056, lng: 105.8431 }}
+        center={{
+          id: 'zone-bach-khoa-hn',
+          label: 'ĐH Bách khoa Hà Nội',
+          lat: 21.0056,
+          lng: 105.8431,
+        }}
         radiusKm={5}
         items={items}
         selectedJobId={null}
@@ -338,26 +343,56 @@ describe('JobOpenMap', () => {
     expect(screen.getByText(/ĐH Bách khoa Hà Nội/i)).toBeInTheDocument();
   });
 
-  it('renders empty-state without hardcoded coordinates when center is null and GPS is inactive', async () => {
+  it('renders empty-state without hardcoded coordinates when center is null and mounts job markers when GPS activates', async () => {
     const user = userEvent.setup();
     const onLocateClick = vi.fn();
+    const items = buildSampleItems();
 
-    render(
+    const { rerender } = render(
       <JobOpenMap
         center={null}
         radiusKm={5}
-        items={[]}
+        items={items}
         selectedJobId={null}
         onSelectJob={vi.fn()}
+        locationSource="anchor"
+        gpsPosition={null}
         onLocateClick={onLocateClick}
       />
     );
 
     expect(mockState.mapInitOptions).toHaveLength(0);
-    expect(screen.getByText(/Chưa có dữ liệu Khu vực neo trong cơ sở dữ liệu/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Chưa có dữ liệu Khu vực neo trong cơ sở dữ liệu/i)
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Dùng vị trí hiện tại/i }));
     expect(onLocateClick).toHaveBeenCalledTimes(1);
+
+    // Rerender with GPS active and the exact same items reference
+    rerender(
+      <JobOpenMap
+        center={null}
+        radiusKm={5}
+        items={items}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+        locationSource="gps"
+        gpsPosition={{
+          lat: 21.0056,
+          lng: 105.8431,
+          accuracyMeters: 50,
+          capturedAt: '2026-04-06T08:00:00.000Z',
+        }}
+        locateRevision={1}
+        onLocateClick={onLocateClick}
+      />
+    );
+
+    expect(mockState.mapInitOptions).toHaveLength(1);
+    expect(mockState.mapInitOptions[0]?.center).toEqual([105.8431, 21.0056]);
+    const jobMarkers = mockState.markers.filter((m) => m.element?.dataset.status);
+    expect(jobMarkers).toHaveLength(items.length);
   });
 
   it('calls onSelectJob, preserves marker DOM elements on selection change, and pans map', async () => {

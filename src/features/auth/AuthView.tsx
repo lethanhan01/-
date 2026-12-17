@@ -120,8 +120,7 @@ export function AuthView({ defaultTab = 'login', returnTo, authError }: AuthView
       email: isEmail('Email sinh viên không đúng định dạng'),
       phone: (value) =>
         /^0\d{9,10}$/.test(value.trim()) ? null : 'Số điện thoại cần 10-11 chữ số bắt đầu bằng 0',
-      university: (value) =>
-        value.trim().length < 3 ? 'Vui lòng nhập tên trường đại học' : null,
+      university: (value) => (value.trim().length < 3 ? 'Vui lòng nhập tên trường đại học' : null),
       password: (value) => (value.length < 6 ? 'Mật khẩu phải có ít nhất 6 ký tự' : null),
       confirmPassword: (value, values) =>
         value !== values.password ? 'Mật khẩu nhập lại không khớp' : null,

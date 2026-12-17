@@ -2,7 +2,14 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { IconAlertTriangle, IconHelp, IconPhoto, IconTrash, IconUpload, IconX } from '@tabler/icons-react';
+import {
+  IconAlertTriangle,
+  IconHelp,
+  IconPhoto,
+  IconTrash,
+  IconUpload,
+  IconX,
+} from '@tabler/icons-react';
 import {
   ActionIcon,
   Alert,

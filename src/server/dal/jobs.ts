@@ -256,9 +256,7 @@ export async function getFilteredJobsForUser(
     if (b.matchPercent !== a.matchPercent) {
       return b.matchPercent - a.matchPercent;
     }
-    return (
-      (a.distanceKm ?? Number.POSITIVE_INFINITY) - (b.distanceKm ?? Number.POSITIVE_INFINITY)
-    );
+    return (a.distanceKm ?? Number.POSITIVE_INFINITY) - (b.distanceKm ?? Number.POSITIVE_INFINITY);
   });
 
   return {

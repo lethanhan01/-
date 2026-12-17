@@ -602,7 +602,7 @@ export function JobOpenMap({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) {
+    if (!hasOrigin || !map) {
       return;
     }
 
@@ -645,7 +645,7 @@ export function JobOpenMap({
       nextPortalTargets.push({ key: item.job.id, element: el, kind: item.job.status });
     }
     setJobPortalTargets(nextPortalTargets);
-  }, [visibleItems]);
+  }, [visibleItems, hasOrigin]);
 
   useEffect(() => {
     for (const marker of jobMarkersRef.current) {
