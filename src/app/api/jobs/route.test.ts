@@ -150,4 +150,27 @@ describe('GET /api/jobs', () => {
       radiusKm: 5,
     });
   });
+
+  it('returns 200 with anchorZone: null when database has no anchor zones', async () => {
+    mockRequireOnboardedUser.mockResolvedValue({
+      user: { id: USER_ID },
+      profile: { id: USER_ID, scheduleSetupCompleted: true },
+    });
+    mockGetFilteredJobsForUser.mockResolvedValue({
+      items: [],
+      anchorZone: null,
+      dedupeStats: { expiredHiddenCount: 0, mergedDuplicatesCount: 0 },
+      busySchedule: { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] },
+      syncedAt: '2026-03-01T10:00:00.000Z',
+    });
+
+    const response = await GET(new NextRequest('http://localhost:3000/api/jobs'));
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      items: [],
+      anchorZone: null,
+      dedupeStats: { expiredHiddenCount: 0, mergedDuplicatesCount: 0 },
+      syncedAt: '2026-03-01T10:00:00.000Z',
+    });
+  });
 });

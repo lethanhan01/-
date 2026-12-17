@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, userEvent, waitFor } from '@test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Notifications } from '@mantine/notifications';
-import type { Company } from '@/domain/types';
+import type { Company, StudentAnchorZone } from '@/domain/types';
 
 const mockRouter = vi.hoisted(() => ({
   refresh: vi.fn(),
@@ -64,9 +64,15 @@ const SAMPLE_COMPANIES: Company[] = [
   },
 ];
 
+const SAMPLE_ANCHOR_ZONES: StudentAnchorZone[] = [
+  { id: 'zone-bach-khoa-hn', label: 'Đại học Bách khoa Hà Nội', lat: 21.0056, lng: 105.8431 },
+  { id: 'zone-cau-giay-hn', label: 'Xuân Thủy - Cầu Giấy', lat: 21.0368, lng: 105.7825 },
+];
+
 function renderModal(props?: {
   initialMode?: ComposerMode;
   prefillCompanyId?: string;
+  anchorZones?: StudentAnchorZone[];
   onClose?: () => void;
   onCreated?: () => void;
 }) {
@@ -80,6 +86,7 @@ function renderModal(props?: {
         opened
         onClose={onClose}
         companies={SAMPLE_COMPANIES}
+        anchorZones={props?.anchorZones ?? SAMPLE_ANCHOR_ZONES}
         prefillCompanyId={props?.prefillCompanyId}
         initialMode={props?.initialMode}
         onCreated={onCreated}
@@ -265,14 +272,20 @@ describe('PostComposerModal', () => {
     expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('submits Share Trusted Job form via shareTrustedJobAction', async () => {
+  it('submits Share Trusted Job form via shareTrustedJobAction without hardcoded pre-fills or coordinate offsets', async () => {
     const user = userEvent.setup();
     const { onClose, onCreated } = renderModal({
       initialMode: 'share',
       prefillCompanyId: COMPANY_1_ID,
     });
 
+    const wageInput = screen.getByLabelText(/Mức lương \/ giờ/i) as HTMLInputElement;
+    expect(wageInput.value).toBe('');
+
     await user.type(screen.getByLabelText(/Vị trí tuyển dụng/i), 'Phục vụ ca tối cuối tuần');
+    await user.type(wageInput, '32000');
+    await user.click(screen.getByRole('combobox', { name: /Khung ca làm tuyển dụng/i }));
+    await user.click(screen.getByRole('option', { name: /Ca Tối/i }));
     await user.type(
       screen.getByLabelText(/Mô tả công việc & điều kiện minh bạch/i),
       'Không thu phí cọc, không giữ CCCD, lương chuyển khoản đúng hẹn.'
@@ -299,5 +312,48 @@ describe('PostComposerModal', () => {
     expect(onCreated).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses exact DB anchor zone coordinates for new company and warns when DB anchorZones is empty', async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderModal({
+      initialMode: 'share',
+      anchorZones: SAMPLE_ANCHOR_ZONES,
+    });
+
+    await user.type(screen.getByLabelText(/Tên cơ sở mới/i), 'Quán Cà Phê Mới');
+    await user.type(screen.getByLabelText(/Địa chỉ cụ thể/i), '18 Tạ Quang Bửu');
+    await user.type(screen.getByLabelText(/Vị trí tuyển dụng/i), 'Barista bán thời gian');
+    await user.type(screen.getByLabelText(/Mức lương \/ giờ/i), '30000');
+    await user.click(screen.getByRole('combobox', { name: /Khung ca làm tuyển dụng/i }));
+    await user.click(screen.getByRole('option', { name: /Ca Sáng/i }));
+    await user.type(
+      screen.getByLabelText(/Mô tả công việc & điều kiện minh bạch/i),
+      'Không thu phí đặt cọc, trả lương chuyển khoản đúng hạn.'
+    );
+
+    await user.click(screen.getByRole('button', { name: /Chia sẻ lên Bản đồ/i }));
+
+    await waitFor(() => {
+      expect(mockShareTrustedJobAction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          newCompanyName: 'Quán Cà Phê Mới',
+          zoneId: SAMPLE_ANCHOR_ZONES[0].id,
+          lat: SAMPLE_ANCHOR_ZONES[0].lat,
+          lng: SAMPLE_ANCHOR_ZONES[0].lng,
+        })
+      );
+    });
+
+    unmount();
+
+    renderModal({
+      initialMode: 'share',
+      anchorZones: [],
+    });
+
+    expect(
+      screen.getByText(/Chưa có dữ liệu Khu vực bản đồ trong cơ sở dữ liệu/i)
+    ).toBeInTheDocument();
   });
 });

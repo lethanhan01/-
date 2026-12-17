@@ -1,9 +1,10 @@
 import { render, screen, userEvent, waitFor } from '@test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Notifications, notifications } from '@mantine/notifications';
-import { HUST_UNIVERSITY_NAME } from '@/domain/constants';
 import { createEmptyBusyMap } from '@/domain/scheduleParser';
 import type { StudentProfile } from '@/domain/types';
+
+const TEST_UNIVERSITY = 'Đại học Bách khoa Hà Nội';
 
 const mockRouter = vi.hoisted(() => ({
   push: vi.fn(),
@@ -34,7 +35,7 @@ import { AuthView } from './AuthView';
 const SAMPLE_PROFILE: StudentProfile = {
   id: '11111111-1111-4111-8111-111111111111',
   fullName: 'Lê Minh Tuấn',
-  university: HUST_UNIVERSITY_NAME,
+  university: TEST_UNIVERSITY,
   major: 'Công nghệ thông tin',
   yearLabel: 'Năm 2',
   phone: '0909888777',
@@ -69,6 +70,7 @@ async function fillRegistrationForm(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText(/Họ và tên/i), 'Lê Minh Tuấn');
   await user.type(screen.getByLabelText(/^Email/i), 'tuan@sis.hust.edu.vn');
   await user.type(screen.getByLabelText(/Số điện thoại/i), '0909888777');
+  await user.type(screen.getByLabelText(/Trường đại học/i), 'Đại học Kinh tế Quốc dân');
   await user.type(screen.getByLabelText(/Ngành học/i), 'Công nghệ thông tin');
   await user.type(screen.getByLabelText(/^Mật khẩu/i), '123456');
   await user.type(screen.getByLabelText(/Nhập lại mật khẩu/i), '123456');
@@ -142,15 +144,15 @@ describe('AuthView', () => {
     ).toBeInTheDocument();
   });
 
-  it('renders Trường đại học as readOnly with Đại học Bách khoa Hà Nội on register tab', async () => {
+  it('renders Trường đại học as an editable empty text input on register tab', async () => {
     const user = userEvent.setup();
     renderAuthView({ defaultTab: 'login' });
 
     await user.click(screen.getByRole('tab', { name: /Đăng ký tài khoản/i }));
 
-    const universityInput = screen.getByRole('combobox', { name: /Trường đại học/i });
-    expect(universityInput).toHaveValue(HUST_UNIVERSITY_NAME);
-    expect(universityInput).toHaveAttribute('readonly');
+    const universityInput = screen.getByLabelText(/Trường đại học/i) as HTMLInputElement;
+    expect(universityInput.value).toBe('');
+    expect(universityInput).not.toHaveAttribute('readonly');
   });
 
   it('redirects to /schedule/setup when signUpAction returns requiresEmailConfirmation=false', async () => {
@@ -172,6 +174,7 @@ describe('AuthView', () => {
         fullName: 'Lê Minh Tuấn',
         email: 'tuan@sis.hust.edu.vn',
         phone: '0909888777',
+        university: 'Đại học Kinh tế Quốc dân',
         major: 'Công nghệ thông tin',
         yearLabel: 'Năm 1',
         password: '123456',

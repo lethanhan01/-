@@ -52,10 +52,9 @@ export const profiles = pgTable('profiles', {
   reputationPoints: integer('reputation_points').notNull().default(0),
   verifiedStudent: boolean('verified_student').notNull().default(false),
   scheduleSetupCompleted: boolean('schedule_setup_completed').notNull().default(false),
-  anchorZoneId: text('anchor_zone_id')
-    .notNull()
-    .default('zone-bach-khoa-hn')
-    .references(() => anchorZones.id),
+  anchorZoneId: text('anchor_zone_id').references(() => anchorZones.id, {
+    onDelete: 'set null',
+  }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -90,7 +89,7 @@ export const companies = pgTable(
     district: text('district').notNull(),
     lat: doublePrecision('lat').notNull(),
     lng: doublePrecision('lng').notNull(),
-    trustScore: real('trust_score').notNull().default(4.5),
+    trustScore: real('trust_score').notNull().default(0),
     reviewCount: integer('review_count').notNull().default(0),
     mapVerified: boolean('map_verified').notNull().default(false),
     businessLicenseCode: text('business_license_code'),

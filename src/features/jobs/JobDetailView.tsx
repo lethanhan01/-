@@ -60,6 +60,7 @@ import type {
   CommunityPost,
   Company,
   PostType,
+  StudentAnchorZone,
 } from '@/domain/types';
 import { formatDateTimeVi, formatDateVi } from '@/lib/format';
 import classes from './JobDetailView.module.css';
@@ -71,6 +72,7 @@ export interface JobDetailViewProps {
   companyPosts: CommunityPost[];
   existingApplication: ApplicationRecord | null;
   allCompanies: Company[];
+  anchorZones: StudentAnchorZone[];
 }
 
 const POST_TYPE_META: Record<PostType, { label: string; color: string }> = {
@@ -693,6 +695,7 @@ export function JobDetailView({
   companyPosts,
   existingApplication,
   allCompanies,
+  anchorZones,
 }: Readonly<JobDetailViewProps>) {
   const [reportOpened, { open: openReport, close: closeReport }] = useDisclosure(false);
   const [videoOpened, { open: openVideo, close: closeVideo }] = useDisclosure(false);
@@ -815,6 +818,7 @@ export function JobDetailView({
         opened={composerOpened}
         onClose={closeComposer}
         companies={composerCompanies}
+        anchorZones={anchorZones}
         prefillCompanyId={company.id}
         initialMode="review"
       />

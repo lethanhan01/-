@@ -2,9 +2,10 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { IconHelp, IconPhoto, IconTrash, IconUpload, IconX } from '@tabler/icons-react';
+import { IconAlertTriangle, IconHelp, IconPhoto, IconTrash, IconUpload, IconX } from '@tabler/icons-react';
 import {
   ActionIcon,
+  Alert,
   Badge,
   Box,
   Button,
@@ -28,9 +29,9 @@ import {
 import { Dropzone, IMAGE_MIME_TYPE } from '@mantine/dropzone';
 import { useForm } from '@mantine/form';
 import { notifications } from '@mantine/notifications';
-import { ANCHOR_ZONES, MAX_EVIDENCE_IMAGES, MAX_IMAGE_BYTES } from '@/domain/constants';
+import { MAX_EVIDENCE_IMAGES, MAX_IMAGE_BYTES } from '@/domain/constants';
 import { CRITERIA_RATING_ITEMS } from '@/domain/jobLogic';
-import type { Company, ShiftPeriod } from '@/domain/types';
+import type { Company, ShiftPeriod, StudentAnchorZone } from '@/domain/types';
 import { uploadFileViaSignedUrl } from '@/lib/uploads';
 import { createPostAction } from '@/server/actions/community';
 import { shareTrustedJobAction } from '@/server/actions/jobs';
@@ -42,6 +43,7 @@ export interface PostComposerModalProps {
   opened: boolean;
   onClose: () => void;
   companies: Company[];
+  anchorZones: StudentAnchorZone[];
   prefillCompanyId?: string;
   initialMode?: ComposerMode;
   onCreated?: () => void;
@@ -70,7 +72,7 @@ interface ShareJobFormValues {
   zoneId: string;
   address: string;
   title: string;
-  hourlyWageVnd: number;
+  hourlyWageVnd: number | string;
   payCycle: string;
   shiftPeriods: ShiftPeriod[];
   sourceName: string;
@@ -587,12 +589,14 @@ export function QaComposerForm({
 
 export function ShareJobComposerForm({
   companies,
+  anchorZones,
   companyOptions,
   defaultCompanyId,
   onClose,
   onCreated,
 }: Readonly<{
   companies: Company[];
+  anchorZones: StudentAnchorZone[];
   companyOptions: CompanyOption[];
   defaultCompanyId: string;
   onClose: () => void;
@@ -606,13 +610,13 @@ export function ShareJobComposerForm({
     initialValues: {
       companyId: defaultCompanyId,
       newCompanyName: '',
-      zoneId: ANCHOR_ZONES[0].id,
+      zoneId: anchorZones[0]?.id ?? '',
       address: '',
       title: '',
-      hourlyWageVnd: 32000,
-      payCycle: 'Chuyển khoản hàng tháng',
-      shiftPeriods: ['evening'],
-      sourceName: 'Sinh viên cùng trường giới thiệu',
+      hourlyWageVnd: '',
+      payCycle: '',
+      shiftPeriods: [],
+      sourceName: '',
       description: '',
     },
     validate: {
@@ -623,26 +627,40 @@ export function ShareJobComposerForm({
         !vals.companyId && v.trim().length < 2
           ? 'Vui lòng nhập tên cơ sở hoặc chọn bên trên'
           : null,
-      hourlyWageVnd: (v) => (Number(v) < 10000 ? 'Mức lương tối thiểu 10.000đ/giờ' : null),
+      zoneId: (v, vals) =>
+        !vals.companyId && !v ? 'Vui lòng chọn khu vực bản đồ từ danh sách cơ sở dữ liệu' : null,
+      hourlyWageVnd: (v) =>
+        v === '' || !Number.isFinite(Number(v)) || Number(v) < 10000
+          ? 'Mức lương tối thiểu 10.000đ/giờ'
+          : null,
       shiftPeriods: (v) => (v.length === 0 ? 'Chọn ít nhất 1 khung ca làm' : null),
       description: (v) => (v.trim().length < 10 ? 'Mô tả ngắn tối thiểu 10 ký tự' : null),
     },
   });
 
   const handleSubmitShare = async (values: ShareJobFormValues) => {
+    const existingCompany = companies.find((c) => c.id === values.companyId);
+    const zone = anchorZones.find((z) => z.id === values.zoneId);
+
+    if (!existingCompany && !zone) {
+      notifications.show({
+        title: 'Thiếu dữ liệu khu vực bản đồ',
+        message: 'Chưa có Khu vực bản đồ hợp lệ trong cơ sở dữ liệu để tạo cơ sở mới.',
+        color: 'danger',
+      });
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const existingCompany = companies.find((c) => c.id === values.companyId);
-      const zone = ANCHOR_ZONES.find((z) => z.id === values.zoneId) ?? ANCHOR_ZONES[0];
-
       const result = await shareTrustedJobAction({
         companyId: existingCompany?.id,
         newCompanyName: existingCompany ? undefined : values.newCompanyName.trim(),
         address: existingCompany?.address || values.address.trim(),
-        district: existingCompany?.district || zone.label,
-        zoneId: zone.id,
-        lat: existingCompany?.lat ?? zone.lat + 0.003,
-        lng: existingCompany?.lng ?? zone.lng - 0.002,
+        district: existingCompany?.district || zone?.label,
+        zoneId: existingCompany ? undefined : zone?.id,
+        lat: existingCompany?.lat ?? zone?.lat,
+        lng: existingCompany?.lng ?? zone?.lng,
         title: values.title.trim(),
         hourlyWageVnd: Math.round(Number(values.hourlyWageVnd)),
         payCycle: values.payCycle.trim() || 'Trả theo tháng',
@@ -693,6 +711,16 @@ export function ShareJobComposerForm({
           Tin tuyển dụng uy tín bạn chia sẻ sẽ đi qua bộ khử trùng lặp và xuất hiện ngay dưới dạng
           ghim mới trên Bản đồ việc làm.
         </Text>
+        {anchorZones.length === 0 ? (
+          <Alert
+            color="warning"
+            icon={<IconAlertTriangle size={16} />}
+            title="Chưa có dữ liệu Khu vực bản đồ trong cơ sở dữ liệu"
+          >
+            Bạn vẫn có thể chia sẻ tin cho cơ sở đã có sẵn. Để thêm cơ sở mới, quản trị viên cần cập
+            nhật bảng khu vực bản đồ trước.
+          </Alert>
+        ) : null}
         <Select
           clearable
           searchable
@@ -711,7 +739,11 @@ export function ShareJobComposerForm({
           />
           <Select
             label="Khu vực bản đồ"
-            data={ANCHOR_ZONES.map((z) => ({ value: z.id, label: z.label }))}
+            placeholder={
+              anchorZones.length > 0 ? 'Chọn khu vực bản đồ' : 'Chưa có dữ liệu khu vực bản đồ'
+            }
+            disabled={anchorZones.length === 0}
+            data={anchorZones.map((z) => ({ value: z.id, label: z.label }))}
             key={shareForm.key('zoneId')}
             {...shareForm.getInputProps('zoneId')}
           />
@@ -733,6 +765,7 @@ export function ShareJobComposerForm({
           <NumberInput
             withAsterisk
             label="Mức lương / giờ (VNĐ)"
+            placeholder="Ví dụ: 30000"
             step={1000}
             min={10000}
             key={shareForm.key('hourlyWageVnd')}
@@ -742,6 +775,7 @@ export function ShareJobComposerForm({
         <MultiSelect
           withAsterisk
           label="Khung ca làm tuyển dụng"
+          placeholder="Chọn một hoặc nhiều khung ca"
           data={[
             { value: 'morning', label: 'Ca Sáng (08:00 - 12:00)' },
             { value: 'afternoon', label: 'Ca Chiều (13:30 - 17:30)' },
@@ -754,11 +788,13 @@ export function ShareJobComposerForm({
         <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
           <TextInput
             label="Chu kỳ trả lương"
+            placeholder="Ví dụ: Chuyển khoản hàng tháng"
             key={shareForm.key('payCycle')}
             {...shareForm.getInputProps('payCycle')}
           />
           <TextInput
             label="Nguồn xác thực"
+            placeholder="Ví dụ: Sinh viên cùng trường giới thiệu"
             key={shareForm.key('sourceName')}
             {...shareForm.getInputProps('sourceName')}
           />
@@ -785,12 +821,14 @@ export function ShareJobComposerForm({
 
 function PostComposerBody({
   companies,
+  anchorZones,
   prefillCompanyId,
   initialMode,
   onClose,
   onCreated,
 }: Readonly<{
   companies: Company[];
+  anchorZones: StudentAnchorZone[];
   prefillCompanyId?: string;
   initialMode: ComposerMode;
   onClose: () => void;
@@ -837,6 +875,7 @@ function PostComposerBody({
         <ShareJobComposerForm
           key={`share-${prefillKey}`}
           companies={companies}
+          anchorZones={anchorZones}
           companyOptions={companyOptions}
           defaultCompanyId={prefillCompanyId || ''}
           onClose={onClose}
@@ -851,6 +890,7 @@ export function PostComposerModal({
   opened,
   onClose,
   companies,
+  anchorZones,
   prefillCompanyId,
   initialMode = 'review',
   onCreated,
@@ -861,6 +901,7 @@ export function PostComposerModal({
         <PostComposerBody
           key={`${initialMode}-${prefillCompanyId ?? 'none'}`}
           companies={companies}
+          anchorZones={anchorZones}
           prefillCompanyId={prefillCompanyId}
           initialMode={initialMode}
           onClose={onClose}

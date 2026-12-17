@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import * as scheduleParser from './scheduleParser';
 import {
   blocksToBusyMap,
   busyMapToBlocks,
   createEmptyBusyMap,
   parseCsvSchedule,
   parseIcsSchedule,
-  simulateImageOcrSchedule,
 } from './scheduleParser';
 import type { BusyBlockInput, BusyScheduleMap } from './types';
 
@@ -45,13 +45,9 @@ describe('scheduleParser', () => {
     expect(parsed.busyMap.wed.at(-1)).toBe(959);
   });
 
-  it('produces simulated OCR schedule with busy slots across weekdays', () => {
-    const parsed = simulateImageOcrSchedule('tkb-hust.png');
-    expect(parsed.source).toBe('ocr-simulated');
-    expect(parsed.subjects).toHaveLength(5);
-    expect(parsed.busyMap.mon.length).toBe(240);
-    expect(parsed.busyMap.sat).toEqual([]);
-    expect(parsed.busyMap.sun).toEqual([]);
+  it('does not export simulated OCR or sample weekday helpers', () => {
+    expect('simulateImageOcrSchedule' in scheduleParser).toBe(false);
+    expect('SAMPLE_WEEKDAYS' in scheduleParser).toBe(false);
   });
 
   describe('busyMapToBlocks and blocksToBusyMap lossless round-trip', () => {

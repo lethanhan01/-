@@ -285,12 +285,12 @@ describe('JobOpenMap', () => {
     vi.unstubAllEnvs();
   });
 
-  it('centers in Hanoi even if passed a non-Hanoi center and renders distinct pin icons/anchors for job statuses and user location', () => {
+  it('uses exact DB center coordinates and renders distinct pin icons/anchors for job statuses and user location', () => {
     const items = buildSampleItems();
 
     const { container } = render(
       <JobOpenMap
-        center={{ id: 'zone-dhqg', label: 'TP.HCM cũ', lat: 10.87, lng: 106.8031 }}
+        center={{ id: 'zone-bach-khoa-hn', label: 'ĐH Bách khoa Hà Nội', lat: 21.0056, lng: 105.8431 }}
         radiusKm={5}
         items={items}
         selectedJobId={null}
@@ -335,7 +335,29 @@ describe('JobOpenMap', () => {
     expect(screen.queryByText('Đã cập nhật')).not.toBeInTheDocument();
     expect(screen.queryByText('Sắp hết hạn')).not.toBeInTheDocument();
     expect(screen.getByText('Khu vực neo')).toBeInTheDocument();
-    expect(screen.getByText(/Khu vực Hà Nội \(ĐH Bách khoa\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/ĐH Bách khoa Hà Nội/i)).toBeInTheDocument();
+  });
+
+  it('renders empty-state without hardcoded coordinates when center is null and GPS is inactive', async () => {
+    const user = userEvent.setup();
+    const onLocateClick = vi.fn();
+
+    render(
+      <JobOpenMap
+        center={null}
+        radiusKm={5}
+        items={[]}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+        onLocateClick={onLocateClick}
+      />
+    );
+
+    expect(mockState.mapInitOptions).toHaveLength(0);
+    expect(screen.getByText(/Chưa có dữ liệu Khu vực neo trong cơ sở dữ liệu/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Dùng vị trí hiện tại/i }));
+    expect(onLocateClick).toHaveBeenCalledTimes(1);
   });
 
   it('calls onSelectJob, preserves marker DOM elements on selection change, and pans map', async () => {

@@ -2,7 +2,7 @@
 
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
-import { ANCHOR_ZONES, HUST_UNIVERSITY_NAME, PERIOD_TO_SHIFT } from '@/domain/constants';
+import { PERIOD_TO_SHIFT } from '@/domain/constants';
 import {
   shareTrustedJobSchema,
   submitApplicationSchema,
@@ -12,6 +12,7 @@ import { requireOnboardedUser } from '@/server/dal/auth';
 import { ForbiddenError, NotFoundError } from '@/server/dal/errors';
 import { getDb } from '@/server/db';
 import {
+  anchorZones,
   applications,
   companies,
   jobEditHistory,
@@ -72,17 +73,38 @@ export async function shareTrustedJobAction(
         }
         resolvedCompanyId = existingCompany.id;
       } else {
-        const matchedZone = parsed.data.zoneId
-          ? ANCHOR_ZONES.find((zone) => zone.id === parsed.data.zoneId)
-          : undefined;
+        let matchedZone: { id: string; label: string; lat: number; lng: number } | undefined;
+        if (parsed.data.zoneId) {
+          [matchedZone] = await tx
+            .select({
+              id: anchorZones.id,
+              label: anchorZones.label,
+              lat: anchorZones.lat,
+              lng: anchorZones.lng,
+            })
+            .from(anchorZones)
+            .where(eq(anchorZones.id, parsed.data.zoneId))
+            .limit(1);
 
-        const lat = Number.isFinite(parsed.data.lat)
-          ? parsed.data.lat
-          : (matchedZone?.lat ?? ANCHOR_ZONES[0].lat);
-        const lng = Number.isFinite(parsed.data.lng)
-          ? parsed.data.lng
-          : (matchedZone?.lng ?? ANCHOR_ZONES[0].lng);
-        const district = parsed.data.district ?? matchedZone?.label ?? 'Hà Nội';
+          if (!matchedZone) {
+            throw new NotFoundError('Không tìm thấy khu vực bản đồ được chọn.');
+          }
+        }
+
+        const lat =
+          parsed.data.lat !== undefined && Number.isFinite(parsed.data.lat)
+            ? parsed.data.lat
+            : matchedZone?.lat;
+        const lng =
+          parsed.data.lng !== undefined && Number.isFinite(parsed.data.lng)
+            ? parsed.data.lng
+            : matchedZone?.lng;
+
+        if (lat === undefined || lng === undefined) {
+          throw new ForbiddenError('Vui lòng chọn khu vực bản đồ hợp lệ từ hệ thống.');
+        }
+
+        const district = parsed.data.district ?? matchedZone?.label ?? 'Chưa cập nhật';
 
         const [createdCompany] = await tx
           .insert(companies)
@@ -93,9 +115,9 @@ export async function shareTrustedJobAction(
             district,
             lat,
             lng,
-            trustScore: 4.5,
+            trustScore: 0,
             reviewCount: 0,
-            mapVerified: true,
+            mapVerified: false,
           })
           .returning({ id: companies.id });
 
@@ -180,7 +202,7 @@ export async function submitApplicationAction(
   input: unknown
 ): Promise<ActionResult<{ applicationId: string }>> {
   try {
-    const { user, profile } = await requireOnboardedUser({ mode: 'throw' });
+    const { user } = await requireOnboardedUser({ mode: 'throw' });
     const parsed = submitApplicationSchema.safeParse(input);
     if (!parsed.success) {
       return validationErrorResult(parsed.error);
@@ -252,7 +274,7 @@ export async function submitApplicationAction(
             selectedShiftIds: uniqueShiftIds,
             selectedShiftLabels,
             applicantName: parsed.data.applicantName,
-            university: profile.university || HUST_UNIVERSITY_NAME,
+            university: parsed.data.university,
             phone: parsed.data.phone,
             email: parsed.data.email,
             introNote: parsed.data.introNote,

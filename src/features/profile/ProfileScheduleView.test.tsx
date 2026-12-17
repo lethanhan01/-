@@ -1,7 +1,6 @@
 import { render, screen, userEvent, waitFor } from '@test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Notifications, notifications } from '@mantine/notifications';
-import { HUST_UNIVERSITY_NAME } from '@/domain/constants';
 import { createEmptyBusyMap } from '@/domain/scheduleParser';
 import type {
   ApplicationRecord,
@@ -43,7 +42,7 @@ const POST_1_ID = '55555555-5555-4555-8555-555555555555';
 const SAMPLE_PROFILE: StudentProfile = {
   id: USER_ID,
   fullName: 'Nguyễn Minh Anh',
-  university: HUST_UNIVERSITY_NAME,
+  university: 'Đại học Bách khoa Hà Nội',
   major: 'Khoa học Máy tính',
   yearLabel: 'Năm 3',
   phone: '0912345678',
@@ -181,7 +180,7 @@ describe('ProfileScheduleView (MH-02)', () => {
     expect(await screen.findByText(/Đã lưu hồ sơ chuẩn/i)).toBeInTheDocument();
   });
 
-  it('adds minute-precision busy range and applies sample schedule via saveBusyScheduleAction', async () => {
+  it('adds minute-precision busy range, omits sample timetable button, and parses uploaded CSV via saveBusyScheduleAction', async () => {
     const user = userEvent.setup();
     mockSaveBusyScheduleAction.mockResolvedValue({ ok: true, data: { blockCount: 1 } });
 
@@ -202,6 +201,7 @@ describe('ProfileScheduleView (MH-02)', () => {
 
     await user.click(screen.getByRole('tab', { name: /Thời khóa biểu & Giờ rảnh/i }));
     expect(mockRouter.replace).toHaveBeenCalledWith('/profile?tab=schedule', { scroll: false });
+    expect(screen.queryByRole('button', { name: /Nạp nhanh TKB mẫu/i })).not.toBeInTheDocument();
 
     // Default inputs are mon 07:20 -> 08:30 (440 -> 510)
     await user.click(screen.getByRole('button', { name: /Thêm giờ bận/i }));
@@ -212,9 +212,19 @@ describe('ProfileScheduleView (MH-02)', () => {
       ]);
     });
 
-    // Load sample CSV and apply
-    mockSaveBusyScheduleAction.mockResolvedValueOnce({ ok: true, data: { blockCount: 5 } });
-    await user.click(screen.getByRole('button', { name: /Nạp nhanh TKB mẫu ĐHQG/i }));
+    // Upload a real CSV file via Dropzone file input and apply
+    mockSaveBusyScheduleAction.mockResolvedValueOnce({ ok: true, data: { blockCount: 2 } });
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement | null;
+    expect(fileInput).not.toBeNull();
+    const csvContent = ['T2,07:00,11:00,Cấu trúc dữ liệu', 'T3,13:00,17:00,Cơ sở dữ liệu'].join(
+      '\n'
+    );
+    const csvFile = new File([csvContent], 'tkb.csv', { type: 'text/csv' });
+    Object.defineProperty(csvFile, 'text', {
+      value: async () => csvContent,
+    });
+    await user.upload(fileInput!, csvFile);
+
     expect(await screen.findByText(/Kết quả đọc thời khóa biểu/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Áp dụng vào lưới tuần/i }));

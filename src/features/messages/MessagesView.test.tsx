@@ -4,7 +4,6 @@ import { hydrateRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MantineProvider } from '@mantine/core';
 import { Notifications, notifications } from '@mantine/notifications';
-import { HUST_UNIVERSITY_NAME } from '@/domain/constants';
 import type {
   ChatMessage,
   ChatThread,
@@ -12,6 +11,8 @@ import type {
   Company,
   StudentProfile,
 } from '@/domain/types';
+
+const TEST_UNIVERSITY = 'Đại học Bách khoa Hà Nội';
 import { cssVariablesResolver, theme } from '@/theme';
 
 const mockRouter = vi.hoisted(() => ({
@@ -54,7 +55,7 @@ const MSG_5_ID = '77777777-7777-4777-8777-777777777775';
 const SAMPLE_PROFILE: StudentProfile = {
   id: USER_ID,
   fullName: 'Nguyễn Minh Anh',
-  university: HUST_UNIVERSITY_NAME,
+  university: TEST_UNIVERSITY,
   major: 'Khoa học Máy tính',
   yearLabel: 'Năm 3',
   phone: '0912345678',
@@ -93,7 +94,7 @@ const SAMPLE_POSTS: CommunityPost[] = [
     companyId: COMPANY_1_ID,
     authorId: PEER_1_ID,
     authorName: 'Trần Gia Bảo',
-    authorUniversity: HUST_UNIVERSITY_NAME,
+    authorUniversity: TEST_UNIVERSITY,
     verifiedWorker: true,
     interviewedOnly: false,
     title: 'Review 3 tháng tại Highlands Tạ Quang Bửu',

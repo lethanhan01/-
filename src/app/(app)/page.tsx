@@ -18,7 +18,7 @@ export default async function JobsMapPage({ searchParams }: Readonly<JobsMapPage
   const { user, profile } = await requireOnboardedUser({ mode: 'redirect' });
   const { items, anchorZone, dedupeStats, syncedAt } = await getFilteredJobsForUser(user.id, {
     radiusKm: 10,
-    zoneId: profile.anchorZoneId,
+    ...(profile.anchorZoneId ? { zoneId: profile.anchorZoneId } : {}),
   });
 
   return (

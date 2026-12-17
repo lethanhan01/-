@@ -3,7 +3,6 @@
 import { eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { headers } from 'next/headers';
-import { HUST_UNIVERSITY_NAME } from '@/domain/constants';
 import {
   busyScheduleSchema,
   signInSchema,
@@ -111,7 +110,7 @@ export async function signUpAction(
 
     const metadata = {
       fullName: parsed.data.fullName,
-      university: HUST_UNIVERSITY_NAME,
+      university: parsed.data.university,
       major: parsed.data.major,
       yearLabel: parsed.data.yearLabel,
       phone: parsed.data.phone,

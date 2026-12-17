@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { ANCHOR_ZONES } from '@/domain/constants';
 import { computePostOverallRating } from '@/domain/jobLogic';
 import type {
   JobStatus,
@@ -312,6 +311,13 @@ interface RawPostSeed {
     createdOffsetHours: number;
   }[];
 }
+
+const SEED_ANCHOR_ZONES: SeedAnchorZone[] = [
+  { id: 'zone-bach-khoa-hn', label: 'Đại học Bách khoa Hà Nội', lat: 21.0056, lng: 105.8431 },
+  { id: 'zone-dong-da-hn', label: 'Chùa Bộc - Thái Hà (Đống Đa)', lat: 21.0091, lng: 105.8286 },
+  { id: 'zone-cau-giay-hn', label: 'Xuân Thủy - Cầu Giấy', lat: 21.0368, lng: 105.7825 },
+  { id: 'zone-hoan-kiem-hn', label: 'Hồ Gươm - Phố Cổ (Hoàn Kiếm)', lat: 21.0285, lng: 105.8542 },
+];
 
 const PERSONA_KEYS = [
   'peer-bao',
@@ -1868,7 +1874,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
     },
   ];
 
-  const anchorZones: SeedAnchorZone[] = ANCHOR_ZONES.map((z) => ({
+  const anchorZones: SeedAnchorZone[] = SEED_ANCHOR_ZONES.map((z) => ({
     id: z.id,
     label: z.label,
     lat: z.lat,

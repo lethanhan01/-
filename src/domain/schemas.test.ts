@@ -49,12 +49,13 @@ describe('domain schemas', () => {
       ).toBe(false);
     });
 
-    it('validates signUpSchema with required student fields', () => {
+    it('validates signUpSchema with required student fields including university', () => {
       expect(
         signUpSchema.safeParse({
           email: 'minhanh@sis.hust.edu.vn',
           password: 'password123',
           fullName: 'Nguyễn Minh Anh',
+          university: 'Đại học Bách khoa Hà Nội',
           major: 'Khoa học Máy tính',
           yearLabel: 'Năm 3',
           phone: '0912345678',
@@ -64,8 +65,20 @@ describe('domain schemas', () => {
       expect(
         signUpSchema.safeParse({
           email: 'minhanh@sis.hust.edu.vn',
+          password: 'password123',
+          fullName: 'Nguyễn Minh Anh',
+          major: 'Khoa học Máy tính',
+          yearLabel: 'Năm 3',
+          phone: '0912345678',
+        }).success
+      ).toBe(false);
+
+      expect(
+        signUpSchema.safeParse({
+          email: 'minhanh@sis.hust.edu.vn',
           password: '123',
           fullName: '',
+          university: '',
           major: '',
           yearLabel: '',
           phone: '',
@@ -227,13 +240,24 @@ describe('domain schemas', () => {
       description: 'Hỗ trợ pha chế cơ bản, được đào tạo có lương trong tuần đầu tiên.',
     };
 
-    it('accepts either existing companyId uuid or newCompanyName >= 2', () => {
+    it('accepts either existing companyId uuid or newCompanyName >= 2 and allows server-resolved coordinates from zoneId', () => {
       expect(shareTrustedJobSchema.safeParse({ ...baseJob, companyId: VALID_UUID_1 }).success).toBe(
         true
       );
       expect(
         shareTrustedJobSchema.safeParse({ ...baseJob, newCompanyName: 'Quán Cà Phê Bách Khoa' })
           .success
+      ).toBe(true);
+      expect(
+        shareTrustedJobSchema.safeParse({
+          address: baseJob.address,
+          zoneId: 'zone-bach-khoa-hn',
+          newCompanyName: 'Quán Cà Phê Bách Khoa',
+          title: baseJob.title,
+          hourlyWageVnd: baseJob.hourlyWageVnd,
+          shiftPeriods: baseJob.shiftPeriods,
+          description: baseJob.description,
+        }).success
       ).toBe(true);
     });
 
@@ -277,6 +301,7 @@ describe('domain schemas', () => {
         jobId: VALID_UUID_1,
         selectedShiftIds: [VALID_UUID_2],
         applicantName: 'Nguyễn Minh Anh',
+        university: 'Đại học Bách khoa Hà Nội',
         phone: '0912345678',
         email: 'minhanh@sis.hust.edu.vn',
         introNote: 'Em có thể làm tối T2-T4-T6.',
@@ -285,6 +310,9 @@ describe('domain schemas', () => {
         confirmedTerms: true as const,
       };
       expect(submitApplicationSchema.safeParse(validApp).success).toBe(true);
+      expect(submitApplicationSchema.safeParse({ ...validApp, university: '' }).success).toBe(
+        false
+      );
       expect(submitApplicationSchema.safeParse({ ...validApp, selectedShiftIds: [] }).success).toBe(
         false
       );

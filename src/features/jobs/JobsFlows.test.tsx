@@ -3,7 +3,6 @@ import { render, screen, userEvent, waitFor, within } from '@test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Box, Button } from '@mantine/core';
 import { Notifications, notifications } from '@mantine/notifications';
-import { HUST_UNIVERSITY_NAME } from '@/domain/constants';
 import type { JobScheduleMatch } from '@/domain/jobLogic';
 import type {
   CanonicalJob,
@@ -14,6 +13,8 @@ import type {
   StudentAnchorZone,
   StudentProfile,
 } from '@/domain/types';
+
+const TEST_UNIVERSITY = 'Đại học Bách khoa Hà Nội';
 
 vi.mock('server-only', () => ({}));
 
@@ -116,7 +117,7 @@ const AUTHOR_2_ID = '66666666-6666-4666-8666-666666666667';
 
 const SAMPLE_ANCHOR_ZONE: StudentAnchorZone = {
   id: 'zone-bach-khoa-hn',
-  label: HUST_UNIVERSITY_NAME,
+  label: TEST_UNIVERSITY,
   lat: 21.0056,
   lng: 105.8431,
 };
@@ -129,7 +130,7 @@ const SAMPLE_DEDUPE_STATS: DedupeStats = {
 const SAMPLE_PROFILE: StudentProfile = {
   id: USER_ID,
   fullName: 'Nguyễn Minh Anh',
-  university: HUST_UNIVERSITY_NAME,
+  university: TEST_UNIVERSITY,
   major: 'Khoa học Máy tính',
   yearLabel: 'Năm 3',
   phone: '0912345678',
@@ -282,7 +283,7 @@ const SAMPLE_POSTS: CommunityPost[] = [
     companyId: COMPANY_ID,
     authorId: AUTHOR_1_ID,
     authorName: 'Trần Gia Bảo',
-    authorUniversity: HUST_UNIVERSITY_NAME,
+    authorUniversity: TEST_UNIVERSITY,
     verifiedWorker: true,
     interviewedOnly: false,
     title: 'Môi trường thân thiện, trả lương đúng hẹn',
@@ -305,7 +306,7 @@ const SAMPLE_POSTS: CommunityPost[] = [
     companyId: COMPANY_ID,
     authorId: AUTHOR_2_ID,
     authorName: 'Lê Thu Hà',
-    authorUniversity: HUST_UNIVERSITY_NAME,
+    authorUniversity: TEST_UNIVERSITY,
     verifiedWorker: true,
     interviewedOnly: false,
     title: 'Lương 32k/h ổn định, cuối tuần khá đông khách',
@@ -593,6 +594,7 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
           companyPosts={SAMPLE_POSTS}
           existingApplication={null}
           allCompanies={[SAMPLE_COMPANY, SAMPLE_COMPANY_2]}
+          anchorZones={[SAMPLE_ANCHOR_ZONE]}
         />
       </>
     );
@@ -748,6 +750,7 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
         jobId: JOB_ID,
         selectedShiftIds: [SHIFT_1_ID],
         applicantName: SAMPLE_PROFILE.fullName,
+        university: SAMPLE_PROFILE.university,
         phone: SAMPLE_PROFILE.phone,
         email: SAMPLE_PROFILE.email,
         introNote: SAMPLE_PROFILE.bio,
@@ -759,5 +762,36 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
 
     expect(mockRouter.push).toHaveBeenCalledWith('/profile?tab=history');
     expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('MH-01: renders neutral unreviewed badge and handles null anchorZone / null distanceKm gracefully', () => {
+    const unreviewedCompany: Company = {
+      ...SAMPLE_COMPANY_2,
+      trustScore: 0,
+      reviewCount: 0,
+      mapVerified: false,
+    };
+
+    render(
+      <>
+        <Notifications />
+        <JobsMapView
+          initialItems={[
+            {
+              job: SAMPLE_JOB_2,
+              company: unreviewedCompany,
+              distanceKm: null,
+              matchPercent: 0,
+            },
+          ]}
+          anchorZone={null}
+          dedupeStats={{ expiredHiddenCount: 0, mergedDuplicatesCount: 0 }}
+          initialSyncedAt="2026-04-06T08:00:00.000Z"
+        />
+      </>
+    );
+
+    expect(screen.getByText('Chưa có đánh giá')).toBeInTheDocument();
+    expect(screen.queryByText(/NaN|0\.0 \(0 đánh giá\)/i)).not.toBeInTheDocument();
   });
 });

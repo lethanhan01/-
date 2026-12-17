@@ -50,7 +50,7 @@ export interface StudentProfile {
   bio: string;
   reputationPoints: number;
   verifiedStudent: boolean;
-  anchorZoneId: string;
+  anchorZoneId: string | null;
   scheduleSetupCompleted: boolean;
 }
 
@@ -136,7 +136,7 @@ export interface CanonicalJob extends RawJobListing {
 export interface MapJobItem {
   job: CanonicalJob;
   company: Company;
-  distanceKm: number;
+  distanceKm: number | null;
   matchPercent: number;
 }
 

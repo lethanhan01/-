@@ -42,7 +42,7 @@ import classes from './JobsMapView.module.css';
 
 export interface JobsMapViewProps {
   initialItems: MapJobItem[];
-  anchorZone: StudentAnchorZone;
+  anchorZone: StudentAnchorZone | null;
   dedupeStats: DedupeStats;
   initialSyncedAt: string;
   highlightJobId?: string;
@@ -50,7 +50,7 @@ export interface JobsMapViewProps {
 
 interface JobsApiResponse {
   items: MapJobItem[];
-  anchorZone: StudentAnchorZone;
+  anchorZone: StudentAnchorZone | null;
   dedupeStats: DedupeStats;
   syncedAt: string;
 }
@@ -140,14 +140,16 @@ function JobListCard({
 
         <Group justify="space-between" align="center" wrap="wrap">
           <Group gap="xs">
-            <Badge
-              size="xs"
-              variant="outline"
-              color="neutral"
-              leftSection={<IconMapPin size={11} />}
-            >
-              {item.distanceKm.toFixed(1)} km
-            </Badge>
+            {item.distanceKm !== null ? (
+              <Badge
+                size="xs"
+                variant="outline"
+                color="neutral"
+                leftSection={<IconMapPin size={11} />}
+              >
+                {item.distanceKm.toFixed(1)} km
+              </Badge>
+            ) : null}
             {item.job.duplicateCount > 1 ? (
               <Badge size="xs" color="brand" variant="light">
                 Gộp {item.job.duplicateCount} nguồn
@@ -176,7 +178,7 @@ export function JobsMapView({
   highlightJobId,
 }: Readonly<JobsMapViewProps>) {
   const [items, setItems] = useState<MapJobItem[]>(initialItems);
-  const [anchorZone, setAnchorZone] = useState<StudentAnchorZone>(initialAnchorZone);
+  const [anchorZone, setAnchorZone] = useState<StudentAnchorZone | null>(initialAnchorZone);
   const [dedupeStats, setDedupeStats] = useState<DedupeStats>(initialDedupeStats);
   const [syncedAt, setSyncedAt] = useState<string>(initialSyncedAt);
   const [onlyMatchingSchedule, setOnlyMatchingSchedule] = useState(false);
@@ -358,9 +360,16 @@ export function JobsMapView({
                   Vị trí hiện tại của bạn nằm ngoài khu vực Hà Nội (nơi tập trung dữ liệu việc làm).
                 </Text>
                 <Group gap="xs" wrap="wrap">
-                  <Button size="compact-xs" variant="filled" color="brand" onClick={useAnchorZone}>
-                    Dùng khu vực neo
-                  </Button>
+                  {anchorZone ? (
+                    <Button
+                      size="compact-xs"
+                      variant="filled"
+                      color="brand"
+                      onClick={useAnchorZone}
+                    >
+                      Dùng khu vực neo
+                    </Button>
+                  ) : null}
                   {radiusKm !== '0' ? (
                     <Button
                       size="compact-xs"
@@ -427,7 +436,9 @@ export function JobsMapView({
                     {formatVnd(activeItem.job.hourlyWageVnd)}/giờ
                   </Text>
                   <Text size="xs" c="dimmed" className="app-tabular" lineClamp={1}>
-                    • Cách {activeItem.distanceKm.toFixed(1)} km • {activeItem.company.address}
+                    {activeItem.distanceKm !== null
+                      ? `• Cách ${activeItem.distanceKm.toFixed(1)} km • ${activeItem.company.address}`
+                      : `• ${activeItem.company.address}`}
                   </Text>
                 </Group>
 

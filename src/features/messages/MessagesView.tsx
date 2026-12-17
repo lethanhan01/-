@@ -635,7 +635,10 @@ export function MessagesView({
                     ) : null}
                     {contextCompany ? (
                       <Text size="xs" c="dimmed" lineClamp={1}>
-                        {contextCompany.name} • {contextCompany.trustScore.toFixed(1)} ★
+                        {contextCompany.name} •{' '}
+                        {contextCompany.reviewCount > 0
+                          ? `${contextCompany.trustScore.toFixed(1)} ★`
+                          : 'Chưa có đánh giá'}
                       </Text>
                     ) : null}
                   </Stack>

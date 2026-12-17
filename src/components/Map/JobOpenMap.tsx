@@ -33,7 +33,7 @@ import {
   UnstyledButton,
   useComputedColorScheme,
 } from '@mantine/core';
-import { isWithinHanoiBounds, JOB_STATUS_META } from '@/domain/jobLogic';
+import { JOB_STATUS_META } from '@/domain/jobLogic';
 import type {
   ClientGeoPosition,
   JobStatus,
@@ -47,7 +47,7 @@ import classes from './JobOpenMap.module.css';
 export type { MapJobItem };
 
 export interface JobOpenMapProps {
-  center: StudentAnchorZone;
+  center: StudentAnchorZone | null;
   radiusKm: number | null;
   items: MapJobItem[];
   selectedJobId: string | null;
@@ -67,13 +67,6 @@ interface ActiveOriginState {
   source: LocationSource;
   accuracyMeters: number | null;
 }
-
-const HANOI_DEFAULT_CENTER: StudentAnchorZone = {
-  id: 'zone-bach-khoa-hn',
-  label: 'Khu vực Hà Nội (ĐH Bách khoa)',
-  lat: 21.0056,
-  lng: 105.8431,
-};
 
 const MAP_VISIBLE_STATUSES = ['new', 'urgent'] as const;
 const RADIUS_SOURCE_ID = 'job-radius-source';
@@ -111,10 +104,6 @@ function MapPinVisual({ kind, compact = false }: Readonly<{ kind: PinKind; compa
       <Icon className={classes.pinIcon} size={compact ? 11 : 13} stroke={2.3} />
     </Box>
   );
-}
-
-function resolveHanoiCenter(zone: StudentAnchorZone): StudentAnchorZone {
-  return isWithinHanoiBounds(zone.lat, zone.lng) ? zone : HANOI_DEFAULT_CENTER;
 }
 
 function getOpenMapApiKey(): string {
@@ -381,10 +370,9 @@ export function JobOpenMap({
   onSwitchToAnchor,
 }: Readonly<JobOpenMapProps>) {
   const computedColorScheme = useComputedColorScheme('light');
-  const resolvedAnchor = useMemo(() => resolveHanoiCenter(center), [center]);
   const visibleItems = items;
 
-  const activeOrigin: ActiveOriginState = useMemo(() => {
+  const activeOrigin: ActiveOriginState | null = useMemo(() => {
     if (locationSource === 'gps' && gpsPosition) {
       return {
         lat: gpsPosition.lat,
@@ -398,15 +386,20 @@ export function JobOpenMap({
       };
     }
 
+    if (!center) {
+      return null;
+    }
+
     return {
-      lat: resolvedAnchor.lat,
-      lng: resolvedAnchor.lng,
-      label: resolvedAnchor.label,
+      lat: center.lat,
+      lng: center.lng,
+      label: center.label,
       source: 'anchor',
       accuracyMeters: null,
     };
-  }, [locationSource, gpsPosition, resolvedAnchor]);
+  }, [locationSource, gpsPosition, center]);
 
+  const hasOrigin = activeOrigin !== null;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<OpenMap | null>(null);
   const jobMarkersRef = useRef<Marker[]>([]);
@@ -414,7 +407,6 @@ export function JobOpenMap({
   const popupRef = useRef<Popup | null>(null);
   const onSelectJobRef = useRef(onSelectJob);
 
-  const initialOriginRef = useRef(activeOrigin);
   const initialColorSchemeRef = useRef(computedColorScheme);
   const mountedColorSchemeRef = useRef(computedColorScheme);
   const latestColorSchemeRef = useRef(computedColorScheme);
@@ -422,8 +414,11 @@ export function JobOpenMap({
   const selectedJobIdRef = useRef<string | null>(selectedJobId);
   const prevSelectedJobIdRef = useRef<string | null>(selectedJobId);
   const prevLocateRevisionRef = useRef<number>(locateRevision);
-  const prevLocationSourceRef = useRef<LocationSource>(activeOrigin.source);
-  const latestOverlayRef = useRef({ origin: activeOrigin, radiusKm });
+  const prevLocationSourceRef = useRef<LocationSource>(activeOrigin?.source ?? 'anchor');
+  const latestOverlayRef = useRef<{ origin: ActiveOriginState | null; radiusKm: number | null }>({
+    origin: activeOrigin,
+    radiusKm,
+  });
 
   const [mapFailed, setMapFailed] = useState(false);
   const [userPortalTarget, setUserPortalTarget] = useState<MarkerPortalTarget | null>(null);
@@ -447,17 +442,20 @@ export function JobOpenMap({
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || mapRef.current) {
+    const startOrigin = latestOverlayRef.current.origin;
+    if (!hasOrigin || !startOrigin || !el || mapRef.current) {
       return undefined;
     }
 
-    const startOrigin = initialOriginRef.current;
     const instance = initOpenMapInstance({
       container: el,
       style: buildMapStyle(initialColorSchemeRef.current),
       center: [startOrigin.lng, startOrigin.lat],
       onStyleLoad: (map) => {
         const { origin, radiusKm: overlayRadius } = latestOverlayRef.current;
+        if (!origin) {
+          return;
+        }
         syncRadiusOverlay(map, origin, overlayRadius, resolveBrandColor());
         syncAccuracyOverlay(map, origin, resolveAccuracyColor());
       },
@@ -500,7 +498,7 @@ export function JobOpenMap({
       instance.cleanup();
       mapRef.current = null;
     };
-  }, []);
+  }, [hasOrigin]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -520,7 +518,7 @@ export function JobOpenMap({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) {
+    if (!map || !activeOrigin) {
       return;
     }
     syncRadiusOverlay(map, activeOrigin, radiusKm, resolveBrandColor());
@@ -529,7 +527,7 @@ export function JobOpenMap({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) {
+    if (!map || !activeOrigin) {
       return;
     }
 
@@ -540,7 +538,7 @@ export function JobOpenMap({
       ? activeOrigin.accuracyMeters !== null
         ? `Vị trí hiện tại của bạn (GPS • sai số ±${activeOrigin.accuracyMeters} m)`
         : 'Vị trí hiện tại của bạn (GPS)'
-      : `Khu vực neo: ${resolvedAnchor.label}`;
+      : `Khu vực neo: ${activeOrigin.label}`;
 
     userMarkerRef.current?.remove();
     const el = document.createElement('button');
@@ -568,11 +566,11 @@ export function JobOpenMap({
       .setLngLat([activeOrigin.lng, activeOrigin.lat])
       .addTo(map);
     setUserPortalTarget({ key: `user-${pinKind}`, element: el, kind: pinKind });
-  }, [activeOrigin, resolvedAnchor.label]);
+  }, [activeOrigin]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) {
+    if (!map || !activeOrigin) {
       return;
     }
 
@@ -586,9 +584,13 @@ export function JobOpenMap({
         zoom: 14.5,
         essential: true,
       });
-    } else if (prevLocationSourceRef.current === 'gps' && activeOrigin.source === 'anchor') {
+    } else if (
+      prevLocationSourceRef.current === 'gps' &&
+      activeOrigin.source === 'anchor' &&
+      center
+    ) {
       map.flyTo({
-        center: [resolvedAnchor.lng, resolvedAnchor.lat],
+        center: [center.lng, center.lat],
         zoom: 13.5,
         essential: true,
       });
@@ -596,7 +598,7 @@ export function JobOpenMap({
 
     prevLocateRevisionRef.current = locateRevision;
     prevLocationSourceRef.current = activeOrigin.source;
-  }, [activeOrigin.lat, activeOrigin.lng, activeOrigin.source, locateRevision, resolvedAnchor]);
+  }, [activeOrigin, locateRevision, center]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -683,16 +685,46 @@ export function JobOpenMap({
       onLocateClick();
       return;
     }
-    mapRef.current?.flyTo({
-      center: [activeOrigin.lng, activeOrigin.lat],
-      zoom: 14.5,
-      essential: true,
-    });
+    if (activeOrigin) {
+      mapRef.current?.flyTo({
+        center: [activeOrigin.lng, activeOrigin.lat],
+        zoom: 14.5,
+        essential: true,
+      });
+    }
   };
 
-  const isGpsActive = activeOrigin.source === 'gps';
+  const isGpsActive = activeOrigin?.source === 'gps';
   const activeUserPinKind: PinKind = isGpsActive ? 'user-gps' : 'user-anchor';
   const locateLabel = isGpsActive ? 'Cập nhật vị trí hiện tại' : 'Định vị vị trí hiện tại';
+
+  if (!activeOrigin) {
+    return (
+      <Stack gap="xs" className={classes.mapRoot}>
+        <Paper withBorder p="md" radius="md">
+          <Stack gap="sm" align="flex-start">
+            <Text size="sm" fw={600}>
+              Chưa có dữ liệu Khu vực neo trong cơ sở dữ liệu
+            </Text>
+            <Text size="xs" c="dimmed">
+              Bản đồ chưa có tọa độ mặc định từ cơ sở dữ liệu. Hãy bật định vị GPS để xem việc làm
+              quanh vị trí hiện tại của bạn.
+            </Text>
+            <Button
+              size="xs"
+              variant="light"
+              color="brand"
+              loading={isLocating}
+              leftSection={<IconCurrentLocation size={14} />}
+              onClick={handleLocateButtonClick}
+            >
+              Dùng vị trí hiện tại
+            </Button>
+          </Stack>
+        </Paper>
+      </Stack>
+    );
+  }
 
   const legend = (
     <Paper withBorder radius="md" p="sm">
@@ -737,15 +769,17 @@ export function JobOpenMap({
           </Group>
 
           {isGpsActive ? (
-            <Button
-              size="compact-xs"
-              variant="light"
-              color="neutral"
-              leftSection={<IconMapPin size={13} />}
-              onClick={onSwitchToAnchor}
-            >
-              Dùng khu vực neo
-            </Button>
+            center ? (
+              <Button
+                size="compact-xs"
+                variant="light"
+                color="neutral"
+                leftSection={<IconMapPin size={13} />}
+                onClick={onSwitchToAnchor}
+              >
+                Dùng khu vực neo
+              </Button>
+            ) : null
           ) : (
             <Button
               size="compact-xs"
@@ -786,7 +820,8 @@ export function JobOpenMap({
                     color={JOB_STATUS_META[item.job.status].color}
                     variant={item.job.id === selectedJobId ? 'filled' : 'light'}
                   >
-                    {item.company.name} • {item.distanceKm.toFixed(1)} km
+                    {item.company.name}
+                    {item.distanceKm !== null ? ` • ${item.distanceKm.toFixed(1)} km` : ''}
                   </Badge>
                 </UnstyledButton>
               ))}
