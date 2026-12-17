@@ -1,0 +1,993 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ANCHOR_ZONES, HUST_UNIVERSITY_NAME } from '@/domain/constants';
+import {
+  anchorZones,
+  applications,
+  chatMessages,
+  chatThreadReads,
+  chatThreads,
+  communityPosts,
+  companies,
+  companyPhotos,
+  jobEditHistory,
+  jobListings,
+  jobShifts,
+  postComments,
+  postHelpfulVotes,
+  profiles,
+  studentBusyBlocks,
+} from '@/server/db/schema';
+
+vi.mock('server-only', () => ({}));
+
+const mockRedirect = vi.fn((path: string): never => {
+  throw new Error(`NEXT_REDIRECT:${path}`);
+});
+vi.mock('next/navigation', () => ({
+  redirect: (path: string) => mockRedirect(path),
+}));
+
+const mockIsSupabaseConfigured = vi.fn(() => true);
+vi.mock('@/lib/env', () => ({
+  isSupabaseConfigured: () => mockIsSupabaseConfigured(),
+}));
+
+const mockGetUser = vi.fn();
+vi.mock('@/server/supabase/server', () => ({
+  createSupabaseServerClient: vi.fn(async () => ({
+    auth: {
+      getUser: mockGetUser,
+    },
+  })),
+}));
+
+const mockGetDb = vi.fn();
+vi.mock('@/server/db', () => ({
+  getDb: () => mockGetDb(),
+}));
+
+import { getExistingApplicationForJob, getUserApplications } from './applications';
+import {
+  getOrCreateProfile,
+  getSessionUser,
+  isVerifiedStudentEmail,
+  requireAuth,
+  requireOnboardedUser,
+} from './auth';
+import { getCommunityFeed, recomputeCompanyTrustScore } from './community';
+import { ForbiddenError, NotFoundError, UnauthorizedError } from './errors';
+import { getFilteredJobsForUser, getJobDetailById } from './jobs';
+import {
+  canonicalizeParticipantPair,
+  computeUnreadCount,
+  getThreadMessagesForUser,
+  getThreadsForUser,
+} from './messages';
+import { getAnchorZones, getBusyScheduleByUserId, getUserActivityHistory } from './profile';
+
+const USER_A = '11111111-1111-4111-8111-111111111111';
+const USER_B = '22222222-2222-4222-8222-222222222222';
+const USER_OUTSIDER = '33333333-3333-4333-8333-333333333333';
+const COMPANY_1 = '44444444-4444-4444-8444-444444444444';
+const JOB_1 = '55555555-5555-4555-8555-555555555555';
+const JOB_2 = '66666666-6666-4666-8666-666666666666';
+const THREAD_1 = '77777777-7777-4777-8777-777777777777';
+const POST_1 = '88888888-8888-4888-8888-888888888888';
+const POST_2 = '99999999-9999-4999-8999-999999999999';
+const POST_3 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+function makeSelectChain(rows: unknown[]) {
+  const chain: Record<string, unknown> = {
+    where: vi.fn(() => chain),
+    innerJoin: vi.fn(() => chain),
+    leftJoin: vi.fn(() => chain),
+    orderBy: vi.fn(() => chain),
+    limit: vi.fn(() => Promise.resolve(rows)),
+    then: (resolve: (value: unknown[]) => unknown, reject?: (err: unknown) => unknown) =>
+      Promise.resolve(rows).then(resolve, reject),
+  };
+  return chain;
+}
+
+describe('DAL errors', () => {
+  it('constructs typed error subclasses with expected names', () => {
+    const unauthorized = new UnauthorizedError();
+    const forbidden = new ForbiddenError('SCHEDULE_SETUP_REQUIRED');
+    const notFound = new NotFoundError('Thread missing');
+
+    expect(unauthorized).toBeInstanceOf(Error);
+    expect(unauthorized.name).toBe('UnauthorizedError');
+    expect(forbidden).toBeInstanceOf(Error);
+    expect(forbidden.name).toBe('ForbiddenError');
+    expect(forbidden.message).toBe('SCHEDULE_SETUP_REQUIRED');
+    expect(notFound).toBeInstanceOf(Error);
+    expect(notFound.name).toBe('NotFoundError');
+  });
+});
+
+describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, requireOnboardedUser)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockIsSupabaseConfigured.mockReturnValue(true);
+  });
+
+  it('verifies .edu.vn + emailConfirmedAt semantics accurately', () => {
+    expect(isVerifiedStudentEmail('minhanh@hust.edu.vn', '2026-04-15T10:00:00Z')).toBe(true);
+    expect(isVerifiedStudentEmail('  STUDENT@SIS.HUST.EDU.VN ', '2026-04-15T10:00:00Z')).toBe(true);
+    expect(isVerifiedStudentEmail('minhanh@hust.edu.vn', null)).toBe(false);
+    expect(isVerifiedStudentEmail('student@gmail.com', '2026-04-15T10:00:00Z')).toBe(false);
+  });
+
+  it('creates profile idempotently with HUST_UNIVERSITY_NAME default and onConflictDoNothing when missing', async () => {
+    const createdRow = {
+      id: USER_A,
+      fullName: 'Nguyễn Minh Anh',
+      university: HUST_UNIVERSITY_NAME,
+      major: 'Khoa học máy tính',
+      yearLabel: 'Năm 3',
+      phone: '0912345678',
+      email: 'minhanh@hust.edu.vn',
+      skills: [],
+      bio: '',
+      reputationPoints: 0,
+      verifiedStudent: true,
+      scheduleSetupCompleted: false,
+      anchorZoneId: 'zone-bach-khoa-hn',
+      createdAt: new Date('2026-04-15T10:00:00Z'),
+      updatedAt: new Date('2026-04-15T10:00:00Z'),
+    };
+
+    const selectMock = vi
+      .fn()
+      .mockReturnValueOnce({ from: vi.fn(() => makeSelectChain([])) })
+      .mockReturnValueOnce({ from: vi.fn(() => makeSelectChain([createdRow])) });
+
+    const onConflictDoNothing = vi.fn().mockResolvedValue(undefined);
+    const values = vi.fn(() => ({ onConflictDoNothing }));
+    const insertMock = vi.fn(() => ({ values }));
+
+    mockGetDb.mockReturnValue({
+      select: selectMock,
+      insert: insertMock,
+    });
+
+    const profile = await getOrCreateProfile({
+      id: USER_A,
+      email: 'minhanh@hust.edu.vn',
+      emailConfirmedAt: '2026-04-15T10:00:00Z',
+      userMetadata: {
+        full_name: 'Nguyễn Minh Anh',
+        major: 'Khoa học máy tính',
+        year_label: 'Năm 3',
+        phone: '0912345678',
+      },
+    });
+
+    expect(insertMock).toHaveBeenCalledWith(profiles);
+    expect(values).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: USER_A,
+        fullName: 'Nguyễn Minh Anh',
+        university: HUST_UNIVERSITY_NAME,
+        anchorZoneId: 'zone-bach-khoa-hn',
+        verifiedStudent: true,
+        scheduleSetupCompleted: false,
+      })
+    );
+    expect(onConflictDoNothing).toHaveBeenCalledTimes(1);
+    expect(profile.university).toBe(HUST_UNIVERSITY_NAME);
+    expect(profile.verifiedStudent).toBe(true);
+    expect(profile.scheduleSetupCompleted).toBe(false);
+  });
+
+  it('returns existing profile without inserting when already present', async () => {
+    const existingRow = {
+      id: USER_A,
+      fullName: 'Nguyễn Minh Anh',
+      university: HUST_UNIVERSITY_NAME,
+      major: 'CNTT',
+      yearLabel: 'Năm 3',
+      phone: '0912345678',
+      email: 'minhanh@hust.edu.vn',
+      skills: ['Giao tiếp'],
+      bio: 'SV Bách khoa',
+      reputationPoints: 40,
+      verifiedStudent: true,
+      scheduleSetupCompleted: true,
+      anchorZoneId: 'zone-bach-khoa-hn',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    const insertMock = vi.fn();
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({ from: vi.fn(() => makeSelectChain([existingRow])) })),
+      insert: insertMock,
+    });
+
+    const profile = await getOrCreateProfile({
+      id: USER_A,
+      email: 'minhanh@hust.edu.vn',
+      emailConfirmedAt: '2026-04-15T10:00:00Z',
+      userMetadata: {},
+    });
+
+    expect(insertMock).not.toHaveBeenCalled();
+    expect(profile.id).toBe(USER_A);
+    expect(profile.reputationPoints).toBe(40);
+  });
+
+  it('throws UnauthorizedError in throw mode and redirects to /login in redirect mode', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
+
+    await expect(requireAuth({ mode: 'throw' })).rejects.toBeInstanceOf(UnauthorizedError);
+    await expect(requireAuth()).rejects.toThrow('NEXT_REDIRECT:/login');
+    expect(mockRedirect).toHaveBeenCalledWith('/login');
+  });
+
+  it('enforces scheduleSetupCompleted in requireOnboardedUser', async () => {
+    mockGetUser.mockResolvedValue({
+      data: {
+        user: {
+          id: USER_A,
+          email: 'minhanh@hust.edu.vn',
+          email_confirmed_at: '2026-04-15T10:00:00Z',
+          user_metadata: {},
+        },
+      },
+      error: null,
+    });
+
+    const unboardedRow = {
+      id: USER_A,
+      fullName: 'Minh Anh',
+      university: HUST_UNIVERSITY_NAME,
+      major: 'CNTT',
+      yearLabel: 'Năm 2',
+      phone: '0912345678',
+      email: 'minhanh@hust.edu.vn',
+      skills: [],
+      bio: '',
+      reputationPoints: 0,
+      verifiedStudent: true,
+      scheduleSetupCompleted: false,
+      anchorZoneId: 'zone-bach-khoa-hn',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({ from: vi.fn(() => makeSelectChain([unboardedRow])) })),
+    });
+
+    await expect(requireOnboardedUser({ mode: 'throw' })).rejects.toMatchObject({
+      name: 'ForbiddenError',
+      message: 'SCHEDULE_SETUP_REQUIRED',
+    });
+
+    await expect(requireOnboardedUser()).rejects.toThrow('NEXT_REDIRECT:/schedule/setup');
+  });
+});
+
+describe('DAL jobs (Review Focus #1: malformed UUID never touches Postgres)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns null from getJobDetailById without calling getDb for malformed jobIds', async () => {
+    await expect(getJobDetailById(USER_A, 'job-highlands-1')).resolves.toBeNull();
+    await expect(getJobDetailById(USER_A, 'not-a-uuid')).resolves.toBeNull();
+    await expect(getJobDetailById(USER_A, '')).resolves.toBeNull();
+    expect(mockGetDb).not.toHaveBeenCalled();
+  });
+
+  it('filters, deduplicates, computes schedule match and sorts jobs by matchPercent DESC then distanceKm ASC', async () => {
+    const future = new Date(Date.now() + 7 * 24 * 3600 * 1000);
+    const past = new Date(Date.now() - 24 * 3600 * 1000);
+    const now = new Date();
+
+    const tableRows = new Map<unknown, unknown[]>([
+      [
+        profiles,
+        [
+          {
+            id: USER_A,
+            anchorZoneId: 'zone-bach-khoa-hn',
+          },
+        ],
+      ],
+      [anchorZones, ANCHOR_ZONES],
+      [
+        studentBusyBlocks,
+        [
+          {
+            id: 'b1',
+            profileId: USER_A,
+            weekday: 'mon',
+            startMinute: 8 * 60,
+            endMinute: 12 * 60,
+          },
+        ],
+      ],
+      [
+        companies,
+        [
+          {
+            id: COMPANY_1,
+            name: 'Highlands Bách Khoa',
+            category: 'F&B',
+            address: '1 Đại Cồ Việt',
+            district: 'Hai Bà Trưng',
+            lat: 21.006,
+            lng: 105.8435,
+            trustScore: 4.8,
+            reviewCount: 12,
+            mapVerified: true,
+            businessLicenseCode: '0101234567',
+            businessLicenseVerified: true,
+            warningFlag: null,
+            videoPreview: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      ],
+      [companyPhotos, []],
+      [
+        jobListings,
+        [
+          {
+            id: JOB_1,
+            dedupeKey: 'highlands-barista',
+            companyId: COMPANY_1,
+            createdBy: null,
+            title: 'Barista Part-time',
+            hourlyWageVnd: 32000,
+            payCycle: 'Theo tháng',
+            description: 'Pha chế đồ uống',
+            hasWrittenContract: true,
+            depositRequired: false,
+            holdIdCard: false,
+            probationNote: 'Không thử việc không lương',
+            sourceName: 'StudentVerified',
+            status: 'urgent',
+            postedAt: now,
+            updatedAt: now,
+            expiresAt: future,
+          },
+          {
+            id: JOB_2,
+            dedupeKey: 'highlands-expired',
+            companyId: COMPANY_1,
+            createdBy: null,
+            title: 'Tin hết hạn',
+            hourlyWageVnd: 40000,
+            payCycle: 'Theo tháng',
+            description: 'Đã hết hạn',
+            hasWrittenContract: true,
+            depositRequired: false,
+            holdIdCard: false,
+            probationNote: '',
+            sourceName: 'OldSource',
+            status: 'new',
+            postedAt: past,
+            updatedAt: past,
+            expiresAt: past,
+          },
+        ],
+      ],
+      [
+        jobShifts,
+        [
+          {
+            id: 's1',
+            jobId: JOB_1,
+            label: 'Ca Sáng T2',
+            days: ['mon'],
+            startHour: 8,
+            endHour: 12,
+            period: 'morning',
+          },
+          {
+            id: 's2',
+            jobId: JOB_1,
+            label: 'Ca Tối T2',
+            days: ['mon'],
+            startHour: 18,
+            endHour: 22,
+            period: 'evening',
+          },
+        ],
+      ],
+      [jobEditHistory, []],
+    ]);
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
+      })),
+    });
+
+    const result = await getFilteredJobsForUser(USER_A, {
+      minWage: 30000,
+      minTrust: 4.5,
+      onlyMatchingSchedule: true,
+      periods: ['evening'],
+      search: 'barista',
+    });
+
+    expect(result.dedupeStats.expiredHiddenCount).toBe(1);
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].job.id).toBe(JOB_1);
+    expect(result.items[0].matchPercent).toBe(50);
+    expect(result.anchorZone.id).toBe('zone-bach-khoa-hn');
+  });
+});
+
+describe('DAL messages (Review Focus #2 & #5)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('orders participant UUIDs deterministically and rejects self-chat', () => {
+    expect(canonicalizeParticipantPair(USER_B, USER_A)).toEqual({
+      participantAId: USER_A,
+      participantBId: USER_B,
+    });
+    expect(canonicalizeParticipantPair(USER_A, USER_B)).toEqual({
+      participantAId: USER_A,
+      participantBId: USER_B,
+    });
+    expect(() => canonicalizeParticipantPair(USER_A, USER_A)).toThrow();
+    expect(() => canonicalizeParticipantPair('bad-id', USER_A)).toThrow();
+  });
+
+  it('throws NotFoundError for malformed threadId without querying DB', async () => {
+    await expect(getThreadMessagesForUser(USER_A, 'thread-not-uuid')).rejects.toBeInstanceOf(
+      NotFoundError
+    );
+    expect(mockGetDb).not.toHaveBeenCalled();
+  });
+
+  it('throws ForbiddenError when user is not a participant in the thread', async () => {
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          if (table === chatThreads) {
+            return makeSelectChain([
+              {
+                id: THREAD_1,
+                participantAId: USER_A,
+                participantBId: USER_B,
+                contextPostId: null,
+                contextCompanyId: null,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]);
+          }
+          return makeSelectChain([]);
+        }),
+      })),
+    });
+
+    await expect(getThreadMessagesForUser(USER_OUTSIDER, THREAD_1)).rejects.toBeInstanceOf(
+      ForbiddenError
+    );
+  });
+
+  it('returns mapped messages for an authorized participant', async () => {
+    const t1 = new Date('2026-04-15T10:00:00Z');
+    const t2 = new Date('2026-04-15T10:05:00Z');
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          if (table === chatThreads) {
+            return makeSelectChain([
+              {
+                id: THREAD_1,
+                participantAId: USER_A,
+                participantBId: USER_B,
+                contextPostId: null,
+                contextCompanyId: null,
+                createdAt: t1,
+                updatedAt: t2,
+              },
+            ]);
+          }
+          if (table === chatMessages) {
+            return makeSelectChain([
+              {
+                id: 'm1',
+                threadId: THREAD_1,
+                senderId: USER_A,
+                body: 'Chào bạn',
+                profileCardSnapshot: null,
+                sentAt: t1,
+              },
+              {
+                id: 'm2',
+                threadId: THREAD_1,
+                senderId: USER_B,
+                body: 'Mình từng làm ở đây',
+                profileCardSnapshot: null,
+                sentAt: t2,
+              },
+            ]);
+          }
+          return makeSelectChain([]);
+        }),
+      })),
+    });
+
+    const msgs = await getThreadMessagesForUser(USER_A, THREAD_1);
+    expect(msgs).toHaveLength(2);
+    expect(msgs[0]).toMatchObject({ id: 'm1', sender: 'me', text: 'Chào bạn' });
+    expect(msgs[1]).toMatchObject({ id: 'm2', sender: 'peer', text: 'Mình từng làm ở đây' });
+  });
+
+  it('computeUnreadCount counts only peer messages strictly after lastReadAt', () => {
+    const messages = [
+      { senderId: USER_B, sentAt: '2026-04-15T10:00:00Z' },
+      { senderId: USER_A, sentAt: '2026-04-15T10:01:00Z' },
+      { senderId: USER_B, sentAt: '2026-04-15T10:02:00Z' },
+      { senderId: USER_B, sentAt: '2026-04-15T10:05:00Z' },
+    ];
+
+    expect(computeUnreadCount(messages, USER_A, null)).toBe(3);
+    expect(computeUnreadCount(messages, USER_A, '2026-04-15T10:02:00Z')).toBe(1);
+    expect(computeUnreadCount(messages, USER_A, '2026-04-15T10:05:00Z')).toBe(0);
+  });
+});
+
+describe('DAL community (all 3 post types, helpfulByMe, malformed companyId, trust score recompute)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('preserves review, question, and warning posts, maps helpfulByMe, and ignores malformed companyId', async () => {
+    const now = new Date('2026-04-15T12:00:00Z');
+    const future = new Date(Date.now() + 86_400_000);
+
+    const postRows = [
+      {
+        post: {
+          id: POST_1,
+          type: 'review' as const,
+          companyId: COMPANY_1,
+          authorId: USER_A,
+          verifiedWorker: true,
+          interviewedOnly: false,
+          title: 'Review Highlands Bách Khoa',
+          content: 'Môi trường tốt, trả lương đúng hạn',
+          ratingSalaryTransparency: 5,
+          ratingEnvironment: 5,
+          ratingScheduleFlexibility: 4,
+          ratingBenefits: 4,
+          ratingJobQuality: 5,
+          evidenceImages: [],
+          helpfulCount: 3,
+          createdAt: now,
+        },
+        authorName: 'Nguyễn Minh Anh',
+        authorUniversity: HUST_UNIVERSITY_NAME,
+        authorReputationPoints: 120,
+      },
+      {
+        post: {
+          id: POST_2,
+          type: 'question' as const,
+          companyId: null,
+          authorId: USER_B,
+          verifiedWorker: false,
+          interviewedOnly: false,
+          title: 'Hỏi về ca tối quanh Tạ Quang Bửu',
+          content: 'Có quán nào cho đổi ca tuần thi không?',
+          ratingSalaryTransparency: null,
+          ratingEnvironment: null,
+          ratingScheduleFlexibility: null,
+          ratingBenefits: null,
+          ratingJobQuality: null,
+          evidenceImages: [],
+          helpfulCount: 1,
+          createdAt: now,
+        },
+        authorName: 'Trần Quốc Bảo',
+        authorUniversity: HUST_UNIVERSITY_NAME,
+        authorReputationPoints: 45,
+      },
+      {
+        post: {
+          id: POST_3,
+          type: 'warning' as const,
+          companyId: COMPANY_1,
+          authorId: USER_B,
+          verifiedWorker: false,
+          interviewedOnly: true,
+          title: 'Cảnh báo thu phí đồng phục',
+          content: 'Yêu cầu đóng 500k trước khi nhận việc',
+          ratingSalaryTransparency: null,
+          ratingEnvironment: null,
+          ratingScheduleFlexibility: null,
+          ratingBenefits: null,
+          ratingJobQuality: null,
+          evidenceImages: [],
+          helpfulCount: 8,
+          createdAt: now,
+        },
+        authorName: 'Trần Quốc Bảo',
+        authorUniversity: HUST_UNIVERSITY_NAME,
+        authorReputationPoints: 45,
+      },
+    ];
+
+    const tableRows = new Map<unknown, unknown[]>([
+      [communityPosts, postRows],
+      [postComments, []],
+      [postHelpfulVotes, [{ postId: POST_1, userId: USER_A }]],
+      [
+        companies,
+        [
+          {
+            id: COMPANY_1,
+            name: 'Highlands Bách Khoa',
+            category: 'F&B',
+            address: '1 Đại Cồ Việt',
+            district: 'Hai Bà Trưng',
+            lat: 21.006,
+            lng: 105.8435,
+            trustScore: 4.6,
+            reviewCount: 1,
+            mapVerified: true,
+            businessLicenseCode: null,
+            businessLicenseVerified: true,
+            warningFlag: null,
+            videoPreview: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      ],
+      [companyPhotos, []],
+      [
+        jobListings,
+        [
+          {
+            id: JOB_1,
+            companyId: COMPANY_1,
+            updatedAt: now,
+            expiresAt: future,
+          },
+        ],
+      ],
+    ]);
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
+      })),
+    });
+
+    const feed = await getCommunityFeed(USER_A, { companyId: 'not-a-valid-uuid' });
+
+    expect(feed.posts.map((p) => p.type)).toEqual(['review', 'question', 'warning']);
+    expect(feed.posts.find((p) => p.id === POST_1)?.helpfulByMe).toBe(true);
+    expect(feed.posts.find((p) => p.id === POST_2)?.helpfulByMe).toBe(false);
+    expect(feed.jobIdByCompanyId[COMPANY_1]).toBe(JOB_1);
+  });
+
+  it('recomputes company trustScore and reviewCount from review posts', async () => {
+    const whereUpdate = vi.fn().mockResolvedValue(undefined);
+    const setUpdate = vi.fn(() => ({ where: whereUpdate }));
+    const updateMock = vi.fn(() => ({ set: setUpdate }));
+
+    const fakeTx = {
+      select: vi.fn(() => ({
+        from: vi.fn(() =>
+          makeSelectChain([
+            {
+              ratingSalaryTransparency: 5,
+              ratingEnvironment: 5,
+              ratingScheduleFlexibility: 5,
+              ratingBenefits: 5,
+              ratingJobQuality: 5,
+            },
+            {
+              ratingSalaryTransparency: 4,
+              ratingEnvironment: 4,
+              ratingScheduleFlexibility: 4,
+              ratingBenefits: 4,
+              ratingJobQuality: 4,
+            },
+          ])
+        ),
+      })),
+      update: updateMock,
+    };
+
+    await recomputeCompanyTrustScore(fakeTx as never, COMPANY_1);
+
+    expect(updateMock).toHaveBeenCalledWith(companies);
+    expect(setUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trustScore: 4.5,
+        reviewCount: 2,
+      })
+    );
+  });
+});
+
+describe('DAL applications & profile guards', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns null from getExistingApplicationForJob without querying DB when jobId is malformed', async () => {
+    await expect(getExistingApplicationForJob(USER_A, 'bad-job-id')).resolves.toBeNull();
+    expect(mockGetDb).not.toHaveBeenCalled();
+  });
+
+  it('falls back to ANCHOR_ZONES when anchor_zones table is empty', async () => {
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn(() => makeSelectChain([])),
+      })),
+    });
+
+    const zones = await getAnchorZones();
+    expect(zones).toEqual(ANCHOR_ZONES);
+  });
+
+  it('converts student_busy_blocks into BusyScheduleMap and returns empty map for invalid UUID', async () => {
+    const empty = await getBusyScheduleByUserId('not-a-uuid');
+    expect(empty.mon).toEqual([]);
+    expect(mockGetDb).not.toHaveBeenCalled();
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn(() =>
+          makeSelectChain([
+            {
+              id: 'b1',
+              profileId: USER_A,
+              weekday: 'mon',
+              startMinute: 480,
+              endMinute: 483,
+            },
+          ])
+        ),
+      })),
+    });
+
+    const busy = await getBusyScheduleByUserId(USER_A);
+    expect(busy.mon).toEqual([480, 481, 482]);
+  });
+
+  it('getSessionUser returns null when Supabase is not configured', async () => {
+    mockIsSupabaseConfigured.mockReturnValue(false);
+    await expect(getSessionUser()).resolves.toBeNull();
+  });
+
+  it('getThreadsForUser computes peerHasReviewed, unreadTotal, sorting, and contextJobIdByCompanyId', async () => {
+    const t1 = new Date('2026-04-15T09:00:00Z');
+    const t2 = new Date('2026-04-15T10:00:00Z');
+    const t3 = new Date('2026-04-15T11:00:00Z');
+    const future = new Date(Date.now() + 86_400_000);
+
+    const tableRows = new Map<unknown, unknown[]>([
+      [
+        chatThreads,
+        [
+          {
+            id: THREAD_1,
+            participantAId: USER_A,
+            participantBId: USER_B,
+            contextPostId: POST_1,
+            contextCompanyId: COMPANY_1,
+            createdAt: t1,
+            updatedAt: t2,
+          },
+        ],
+      ],
+      [
+        profiles,
+        [
+          {
+            id: USER_B,
+            fullName: 'Trần Quốc Bảo',
+            university: HUST_UNIVERSITY_NAME,
+            major: 'Điện tử Viễn thông',
+            yearLabel: 'Năm 4',
+            phone: '0987654321',
+            email: 'bao@hust.edu.vn',
+            skills: [],
+            bio: '',
+            reputationPoints: 80,
+            verifiedStudent: true,
+            scheduleSetupCompleted: true,
+            anchorZoneId: 'zone-bach-khoa-hn',
+            createdAt: t1,
+            updatedAt: t1,
+          },
+        ],
+      ],
+      [communityPosts, [{ authorId: USER_B }]],
+      [
+        chatMessages,
+        [
+          {
+            id: 'm1',
+            threadId: THREAD_1,
+            senderId: USER_B,
+            body: 'Tin cũ đã đọc',
+            profileCardSnapshot: null,
+            sentAt: t1,
+          },
+          {
+            id: 'm2',
+            threadId: THREAD_1,
+            senderId: USER_B,
+            body: 'Tin mới chưa đọc',
+            profileCardSnapshot: null,
+            sentAt: t3,
+          },
+        ],
+      ],
+      [chatThreadReads, [{ threadId: THREAD_1, userId: USER_A, lastReadAt: t2 }]],
+      [jobListings, [{ id: JOB_1, companyId: COMPANY_1, updatedAt: t2, expiresAt: future }]],
+    ]);
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
+      })),
+    });
+
+    const result = await getThreadsForUser(USER_A);
+
+    expect(result.unreadTotal).toBe(1);
+    expect(result.threads).toHaveLength(1);
+    expect(result.threads[0]).toMatchObject({
+      id: THREAD_1,
+      peerId: USER_B,
+      peerName: 'Trần Quốc Bảo',
+      peerHasReviewed: true,
+      unreadCount: 1,
+    });
+    expect(result.contextJobIdByCompanyId[COMPANY_1]).toBe(JOB_1);
+  });
+
+  it('getJobDetailById canonicalizes siblings and hydrates company, shifts, scheduleMatch, and existingApplication', async () => {
+    const now = new Date('2026-04-15T10:00:00Z');
+    const future = new Date(Date.now() + 86_400_000);
+
+    const listingA = {
+      id: JOB_1,
+      dedupeKey: 'highlands-barista',
+      companyId: COMPANY_1,
+      createdBy: null,
+      title: 'Barista Part-time',
+      hourlyWageVnd: 32000,
+      payCycle: 'Theo tháng',
+      description: 'Pha chế',
+      hasWrittenContract: true,
+      depositRequired: false,
+      holdIdCard: false,
+      probationNote: 'Không thử việc không lương',
+      sourceName: 'StudentVerified',
+      status: 'new' as const,
+      postedAt: now,
+      updatedAt: now,
+      expiresAt: future,
+    };
+    const listingB = {
+      ...listingA,
+      id: JOB_2,
+      sourceName: 'FacebookGroupHUST',
+    };
+
+    const selectJobCalls = [makeSelectChain([listingA]), makeSelectChain([listingA, listingB])];
+    let jobQueryIdx = 0;
+
+    const tableRows = new Map<unknown, unknown[]>([
+      [
+        jobShifts,
+        [
+          {
+            id: 's1',
+            jobId: JOB_1,
+            label: 'Ca Tối T2',
+            days: ['mon'],
+            startHour: 18,
+            endHour: 22,
+            period: 'evening',
+          },
+        ],
+      ],
+      [jobEditHistory, []],
+      [
+        companies,
+        [
+          {
+            id: COMPANY_1,
+            name: 'Highlands Bách Khoa',
+            category: 'F&B',
+            address: '1 Đại Cồ Việt',
+            district: 'Hai Bà Trưng',
+            lat: 21.006,
+            lng: 105.8435,
+            trustScore: 4.8,
+            reviewCount: 2,
+            mapVerified: true,
+            businessLicenseCode: '0101234567',
+            businessLicenseVerified: true,
+            warningFlag: null,
+            videoPreview: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      ],
+      [companyPhotos, []],
+      [studentBusyBlocks, []],
+      [communityPosts, []],
+      [
+        applications,
+        [
+          {
+            application: {
+              id: 'app-1',
+              jobId: JOB_1,
+              companyId: COMPANY_1,
+              applicantId: USER_A,
+              selectedShiftIds: ['s1'],
+              selectedShiftLabels: ['Ca Tối T2'],
+              applicantName: 'Minh Anh',
+              university: HUST_UNIVERSITY_NAME,
+              phone: '0912345678',
+              email: 'minhanh@hust.edu.vn',
+              introNote: 'Sẵn sàng làm tối',
+              attachmentPath: null,
+              attachmentName: null,
+              confirmedTerms: true,
+              status: 'submitted' as const,
+              submittedAt: now,
+            },
+            jobTitle: 'Barista Part-time',
+            companyName: 'Highlands Bách Khoa',
+          },
+        ],
+      ],
+    ]);
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          if (table === jobListings) {
+            return selectJobCalls[jobQueryIdx++] ?? makeSelectChain([]);
+          }
+          return makeSelectChain(tableRows.get(table) ?? []);
+        }),
+      })),
+    });
+
+    const detail = await getJobDetailById(USER_A, JOB_1);
+
+    expect(detail).not.toBeNull();
+    expect(detail?.job.duplicateCount).toBe(2);
+    expect(detail?.job.mergedSources).toEqual(['StudentVerified', 'FacebookGroupHUST']);
+    expect(detail?.scheduleMatch.matchPercent).toBe(100);
+    expect(detail?.existingApplication?.id).toBe('app-1');
+    expect(detail?.allCompanies).toHaveLength(1);
+  });
+
+  it('getUserApplications and getUserActivityHistory return empty results safely for invalid UUIDs', async () => {
+    await expect(getUserApplications('bad-uuid')).resolves.toEqual([]);
+    await expect(getUserActivityHistory('bad-uuid')).resolves.toEqual({
+      applications: [],
+      myPosts: [],
+    });
+    expect(mockGetDb).not.toHaveBeenCalled();
+  });
+});

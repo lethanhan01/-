@@ -1,0 +1,347 @@
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  doublePrecision,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  real,
+  smallint,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import type { ProfileCardSnapshot, Weekday, WorkplaceVideoPreview } from '@/domain/types';
+
+export const weekdayEnum = pgEnum('weekday', ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
+export const jobStatusEnum = pgEnum('job_status', ['new', 'urgent']);
+export const shiftPeriodEnum = pgEnum('shift_period', [
+  'morning',
+  'afternoon',
+  'evening',
+  'weekend',
+]);
+export const postTypeEnum = pgEnum('post_type', ['review', 'question', 'warning']);
+export const applicationStatusEnum = pgEnum('application_status', ['submitted', 'reviewing']);
+
+export const anchorZones = pgTable('anchor_zones', {
+  id: text('id').primaryKey(),
+  label: text('label').notNull(),
+  lat: doublePrecision('lat').notNull(),
+  lng: doublePrecision('lng').notNull(),
+});
+
+export const profiles = pgTable('profiles', {
+  id: uuid('id').primaryKey(),
+  fullName: text('full_name').notNull(),
+  university: text('university').notNull(),
+  major: text('major').notNull(),
+  yearLabel: text('year_label').notNull(),
+  phone: text('phone').notNull(),
+  email: text('email').notNull().unique(),
+  skills: text('skills')
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+  bio: text('bio').notNull().default(''),
+  reputationPoints: integer('reputation_points').notNull().default(0),
+  verifiedStudent: boolean('verified_student').notNull().default(false),
+  scheduleSetupCompleted: boolean('schedule_setup_completed').notNull().default(false),
+  anchorZoneId: text('anchor_zone_id')
+    .notNull()
+    .default('zone-bach-khoa-hn')
+    .references(() => anchorZones.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const studentBusyBlocks = pgTable(
+  'student_busy_blocks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    profileId: uuid('profile_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    weekday: weekdayEnum('weekday').notNull(),
+    startMinute: smallint('start_minute').notNull(),
+    endMinute: smallint('end_minute').notNull(),
+  },
+  (table) => [
+    check(
+      'student_busy_blocks_minute_range_check',
+      sql`${table.startMinute} >= 0 AND ${table.endMinute} <= 1440 AND ${table.startMinute} < ${table.endMinute}`
+    ),
+    index('student_busy_blocks_profile_weekday_idx').on(table.profileId, table.weekday),
+  ]
+);
+
+export const companies = pgTable(
+  'companies',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    category: text('category').notNull(),
+    address: text('address').notNull(),
+    district: text('district').notNull(),
+    lat: doublePrecision('lat').notNull(),
+    lng: doublePrecision('lng').notNull(),
+    trustScore: real('trust_score').notNull().default(4.5),
+    reviewCount: integer('review_count').notNull().default(0),
+    mapVerified: boolean('map_verified').notNull().default(false),
+    businessLicenseCode: text('business_license_code'),
+    businessLicenseVerified: boolean('business_license_verified').notNull().default(false),
+    warningFlag: text('warning_flag'),
+    videoPreview: jsonb('video_preview').$type<WorkplaceVideoPreview | null>(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('companies_district_idx').on(table.district),
+    index('companies_trust_score_idx').on(table.trustScore),
+  ]
+);
+
+export const companyPhotos = pgTable('company_photos', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: uuid('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  url: text('url').notNull(),
+  caption: text('caption').notNull(),
+  sortOrder: smallint('sort_order').notNull().default(0),
+});
+
+export const jobListings = pgTable(
+  'job_listings',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    dedupeKey: text('dedupe_key').notNull(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    createdBy: uuid('created_by').references(() => profiles.id, { onDelete: 'set null' }),
+    title: text('title').notNull(),
+    hourlyWageVnd: integer('hourly_wage_vnd').notNull(),
+    payCycle: text('pay_cycle').notNull(),
+    description: text('description').notNull(),
+    hasWrittenContract: boolean('has_written_contract').notNull().default(true),
+    depositRequired: boolean('deposit_required').notNull().default(false),
+    holdIdCard: boolean('hold_id_card').notNull().default(false),
+    probationNote: text('probation_note').notNull().default(''),
+    sourceName: text('source_name').notNull(),
+    status: jobStatusEnum('status').notNull().default('new'),
+    postedAt: timestamp('posted_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index('job_listings_expires_at_idx').on(table.expiresAt),
+    index('job_listings_dedupe_key_idx').on(table.dedupeKey),
+    index('job_listings_company_id_idx').on(table.companyId),
+  ]
+);
+
+export const jobShifts = pgTable('job_shifts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  jobId: uuid('job_id')
+    .notNull()
+    .references(() => jobListings.id, { onDelete: 'cascade' }),
+  label: text('label').notNull(),
+  days: text('days').array().$type<Weekday[]>().notNull(),
+  startHour: smallint('start_hour').notNull(),
+  endHour: smallint('end_hour').notNull(),
+  period: shiftPeriodEnum('period').notNull(),
+});
+
+export const jobEditHistory = pgTable('job_edit_history', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  jobId: uuid('job_id')
+    .notNull()
+    .references(() => jobListings.id, { onDelete: 'cascade' }),
+  editedAt: timestamp('edited_at', { withTimezone: true }).notNull().defaultNow(),
+  note: text('note').notNull(),
+});
+
+export const communityPosts = pgTable(
+  'community_posts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    type: postTypeEnum('type').notNull(),
+    companyId: uuid('company_id').references(() => companies.id, { onDelete: 'set null' }),
+    authorId: uuid('author_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    verifiedWorker: boolean('verified_worker').notNull().default(false),
+    interviewedOnly: boolean('interviewed_only').notNull().default(false),
+    title: text('title').notNull(),
+    content: text('content').notNull(),
+    ratingSalaryTransparency: smallint('rating_salary_transparency'),
+    ratingEnvironment: smallint('rating_environment'),
+    ratingScheduleFlexibility: smallint('rating_schedule_flexibility'),
+    ratingBenefits: smallint('rating_benefits'),
+    ratingJobQuality: smallint('rating_job_quality'),
+    evidenceImages: text('evidence_images')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    helpfulCount: integer('helpful_count').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('community_posts_company_created_idx').on(table.companyId, table.createdAt),
+    index('community_posts_type_created_idx').on(table.type, table.createdAt),
+    index('community_posts_author_created_idx').on(table.authorId, table.createdAt),
+  ]
+);
+
+export const postHelpfulVotes = pgTable(
+  'post_helpful_votes',
+  {
+    postId: uuid('post_id')
+      .notNull()
+      .references(() => communityPosts.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.postId, table.userId] })]
+);
+
+export const postComments = pgTable('post_comments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  postId: uuid('post_id')
+    .notNull()
+    .references(() => communityPosts.id, { onDelete: 'cascade' }),
+  authorId: uuid('author_id')
+    .notNull()
+    .references(() => profiles.id, { onDelete: 'cascade' }),
+  content: text('content').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const chatThreads = pgTable(
+  'chat_threads',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    participantAId: uuid('participant_a_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    participantBId: uuid('participant_b_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    contextPostId: uuid('context_post_id').references(() => communityPosts.id, {
+      onDelete: 'set null',
+    }),
+    contextCompanyId: uuid('context_company_id').references(() => companies.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      'chat_threads_participant_order_check',
+      sql`${table.participantAId} < ${table.participantBId}`
+    ),
+    uniqueIndex('chat_threads_participants_context_uidx').on(
+      table.participantAId,
+      table.participantBId,
+      sql`COALESCE(${table.contextPostId}, '00000000-0000-0000-0000-000000000000'::uuid)`
+    ),
+  ]
+);
+
+export const chatThreadReads = pgTable(
+  'chat_thread_reads',
+  {
+    threadId: uuid('thread_id')
+      .notNull()
+      .references(() => chatThreads.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    lastReadAt: timestamp('last_read_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.threadId, table.userId] })]
+);
+
+export const chatMessages = pgTable(
+  'chat_messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    threadId: uuid('thread_id')
+      .notNull()
+      .references(() => chatThreads.id, { onDelete: 'cascade' }),
+    senderId: uuid('sender_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    body: text('body').notNull(),
+    profileCardSnapshot: jsonb('profile_card_snapshot').$type<ProfileCardSnapshot | null>(),
+    sentAt: timestamp('sent_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('chat_messages_thread_sent_idx').on(table.threadId, table.sentAt)]
+);
+
+export const applications = pgTable('applications', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  jobId: uuid('job_id')
+    .notNull()
+    .references(() => jobListings.id, { onDelete: 'cascade' }),
+  companyId: uuid('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  applicantId: uuid('applicant_id')
+    .notNull()
+    .references(() => profiles.id, { onDelete: 'cascade' }),
+  selectedShiftIds: uuid('selected_shift_ids').array().notNull(),
+  selectedShiftLabels: text('selected_shift_labels').array().notNull(),
+  applicantName: text('applicant_name').notNull(),
+  university: text('university').notNull(),
+  phone: text('phone').notNull(),
+  email: text('email').notNull(),
+  introNote: text('intro_note').notNull().default(''),
+  attachmentPath: text('attachment_path'),
+  attachmentName: text('attachment_name'),
+  confirmedTerms: boolean('confirmed_terms').notNull(),
+  status: applicationStatusEnum('status').notNull().default('submitted'),
+  submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const scamReports = pgTable('scam_reports', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: uuid('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  jobId: uuid('job_id')
+    .notNull()
+    .references(() => jobListings.id, { onDelete: 'cascade' }),
+  reporterId: uuid('reporter_id')
+    .notNull()
+    .references(() => profiles.id, { onDelete: 'cascade' }),
+  reasons: text('reasons').array().notNull(),
+  details: text('details').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type AnchorZoneRow = typeof anchorZones.$inferSelect;
+export type ProfileRow = typeof profiles.$inferSelect;
+export type StudentBusyBlockRow = typeof studentBusyBlocks.$inferSelect;
+export type CompanyRow = typeof companies.$inferSelect;
+export type CompanyPhotoRow = typeof companyPhotos.$inferSelect;
+export type JobListingRow = typeof jobListings.$inferSelect;
+export type JobShiftRow = typeof jobShifts.$inferSelect;
+export type JobEditHistoryRow = typeof jobEditHistory.$inferSelect;
+export type CommunityPostRow = typeof communityPosts.$inferSelect;
+export type PostHelpfulVoteRow = typeof postHelpfulVotes.$inferSelect;
+export type PostCommentRow = typeof postComments.$inferSelect;
+export type ChatThreadRow = typeof chatThreads.$inferSelect;
+export type ChatThreadReadRow = typeof chatThreadReads.$inferSelect;
+export type ChatMessageRow = typeof chatMessages.$inferSelect;
+export type ApplicationRow = typeof applications.$inferSelect;
+export type ScamReportRow = typeof scamReports.$inferSelect;

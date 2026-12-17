@@ -1,0 +1,80 @@
+.dropzoneInner {
+  pointer-events: none;
+}
+
+.scheduleViewport {
+  display: grid;
+  grid-template-columns: rem(64px) repeat(7, minmax(rem(92px), 1fr));
+  grid-template-rows: rem(36px) rem(960px);
+  min-width: rem(700px);
+  position: relative;
+}
+
+.timeHeader,
+.dayHeader {
+  height: rem(36px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.timeLabels {
+  grid-column: 1;
+  grid-row: 2;
+  position: relative;
+  margin-right: rem(8px);
+}
+
+.timeLabel {
+  position: absolute;
+  right: 0;
+  width: 100%;
+  transform: translateY(-50%);
+}
+
+.dayGrid {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(rem(92px), 1fr));
+}
+
+.dayLane {
+  position: relative;
+  height: rem(960px);
+  border-left: 1px solid var(--mantine-color-default-border);
+  background-color: var(--mantine-color-body);
+}
+
+.dayLane:last-child {
+  border-right: 1px solid var(--mantine-color-default-border);
+}
+
+.hourLine {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: rem(1px);
+  background-color: var(--mantine-color-default-border);
+  pointer-events: none;
+}
+
+.busyBlock {
+  position: absolute;
+  left: rem(4px);
+  right: rem(4px);
+  min-height: rem(2px);
+  border-radius: var(--mantine-radius-xs);
+  background-color: var(--mantine-color-danger-light);
+  border: 1px solid var(--mantine-color-danger-outline);
+
+  @mixin hover {
+    background-color: var(--mantine-color-danger-filled);
+  }
+
+  &:focus-visible {
+    outline: rem(2px) solid var(--mantine-primary-color-filled);
+    outline-offset: rem(1px);
+  }
+}

@@ -1,0 +1,518 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import {
+  IconArrowRight,
+  IconClockCheck,
+  IconFilter,
+  IconMapPin,
+  IconRefresh,
+} from '@tabler/icons-react';
+import {
+  ActionIcon,
+  Badge,
+  Box,
+  Button,
+  Card,
+  Chip,
+  Grid,
+  Group,
+  Popover,
+  ScrollArea,
+  Select,
+  Stack,
+  Switch,
+  Text,
+  Title,
+  Tooltip,
+  UnstyledButton,
+} from '@mantine/core';
+import { useDisclosure } from '@mantine/hooks';
+import { notifications } from '@mantine/notifications';
+import { JobOpenMapDynamic } from '@/components/Map/JobOpenMapDynamic';
+import { TrustBadge } from '@/components/TrustBadge/TrustBadge';
+import { formatVnd, JOB_STATUS_META } from '@/domain/jobLogic';
+import type { DedupeStats, MapJobItem, ShiftPeriod, StudentAnchorZone } from '@/domain/types';
+import { formatTimeVi } from '@/lib/format';
+import classes from './JobsMapView.module.css';
+
+export interface JobsMapViewProps {
+  initialItems: MapJobItem[];
+  anchorZone: StudentAnchorZone;
+  dedupeStats: DedupeStats;
+  initialSyncedAt: string;
+  highlightJobId?: string;
+}
+
+interface JobsApiResponse {
+  items: MapJobItem[];
+  anchorZone: StudentAnchorZone;
+  dedupeStats: DedupeStats;
+  syncedAt: string;
+}
+
+function buildJobsApiUrl(filters: {
+  radiusKm: string;
+  minWage: string;
+  minTrust: string;
+  onlyMatchingSchedule: boolean;
+  selectedPeriods: ShiftPeriod[];
+}): string {
+  const params = new URLSearchParams();
+  if (filters.radiusKm !== '0') {
+    params.set('radiusKm', filters.radiusKm);
+  }
+  if (filters.minWage !== '0') {
+    params.set('minWage', filters.minWage);
+  }
+  if (filters.minTrust !== '0') {
+    params.set('minTrust', filters.minTrust);
+  }
+  if (filters.onlyMatchingSchedule) {
+    params.set('onlyMatch', 'true');
+  }
+  if (filters.selectedPeriods.length > 0) {
+    params.set('periods', filters.selectedPeriods.join(','));
+  }
+
+  const query = params.toString();
+  return query ? `/api/jobs?${query}` : '/api/jobs';
+}
+
+function JobListCard({
+  item,
+  isSelected,
+  onSelect,
+}: Readonly<{
+  item: MapJobItem;
+  isSelected: boolean;
+  onSelect: (jobId: string) => void;
+}>) {
+  const totalShiftCount = item.job.shifts.length;
+  const matchingShiftCount =
+    totalShiftCount > 0 ? Math.round((item.matchPercent / 100) * totalShiftCount) : 0;
+
+  return (
+    <Card p="sm" className={classes.selectableCard} mod={{ selected: isSelected }}>
+      <Stack gap={6}>
+        <Group justify="space-between" wrap="nowrap">
+          <Badge size="xs" color={JOB_STATUS_META[item.job.status].color}>
+            {JOB_STATUS_META[item.job.status].label}
+          </Badge>
+          <Badge
+            size="xs"
+            color={matchingShiftCount > 0 ? 'success' : 'danger'}
+            leftSection={<IconClockCheck size={12} />}
+          >
+            {matchingShiftCount}/{totalShiftCount} ca khớp lịch
+          </Badge>
+        </Group>
+
+        <UnstyledButton
+          onClick={() => onSelect(item.job.id)}
+          ta="left"
+          className={classes.titleButton}
+        >
+          <Text size="sm" fw={700}>
+            {item.job.title}
+          </Text>
+        </UnstyledButton>
+
+        <Group justify="space-between" wrap="wrap" gap="xs">
+          <Text size="xs" c="dimmed">
+            {item.company.name}
+          </Text>
+          <Text size="xs" fw={700} c="success" className="app-tabular">
+            {formatVnd(item.job.hourlyWageVnd)}/giờ
+          </Text>
+        </Group>
+
+        <Group justify="space-between" align="center" wrap="wrap">
+          <Group gap="xs">
+            <Badge
+              size="xs"
+              variant="outline"
+              color="neutral"
+              leftSection={<IconMapPin size={11} />}
+            >
+              {item.distanceKm.toFixed(1)} km
+            </Badge>
+            {item.job.duplicateCount > 1 ? (
+              <Badge size="xs" color="brand" variant="light">
+                Gộp {item.job.duplicateCount} nguồn
+              </Badge>
+            ) : null}
+          </Group>
+          <Button
+            component={Link}
+            href={`/jobs/${item.job.id}`}
+            size="xs"
+            variant={isSelected ? 'filled' : 'light'}
+          >
+            Chi tiết
+          </Button>
+        </Group>
+      </Stack>
+    </Card>
+  );
+}
+
+export function JobsMapView({
+  initialItems,
+  anchorZone: initialAnchorZone,
+  dedupeStats: initialDedupeStats,
+  initialSyncedAt,
+  highlightJobId,
+}: Readonly<JobsMapViewProps>) {
+  const [items, setItems] = useState<MapJobItem[]>(initialItems);
+  const [anchorZone, setAnchorZone] = useState<StudentAnchorZone>(initialAnchorZone);
+  const [dedupeStats, setDedupeStats] = useState<DedupeStats>(initialDedupeStats);
+  const [syncedAt, setSyncedAt] = useState<string>(initialSyncedAt);
+  const [onlyMatchingSchedule, setOnlyMatchingSchedule] = useState(false);
+  const [radiusKm, setRadiusKm] = useState<string>('10');
+  const [minWage, setMinWage] = useState<string>('0');
+  const [minTrust, setMinTrust] = useState<string>('0');
+  const [selectedPeriods, setSelectedPeriods] = useState<ShiftPeriod[]>([]);
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(highlightJobId ?? null);
+  const [isFetching, setIsFetching] = useState(false);
+  const [filtersOpened, { toggle: toggleFilters }] = useDisclosure(false);
+
+  const isFirstRenderRef = useRef(true);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const fetchFilteredJobs = useCallback(
+    async (
+      filters: {
+        radiusKm: string;
+        minWage: string;
+        minTrust: string;
+        onlyMatchingSchedule: boolean;
+        selectedPeriods: ShiftPeriod[];
+      },
+      options?: { notifyOnSuccess?: boolean }
+    ) => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      setIsFetching(true);
+      try {
+        const url = buildJobsApiUrl(filters);
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) {
+          throw new Error('Không thể tải danh sách việc làm từ máy chủ.');
+        }
+
+        const data = (await response.json()) as JobsApiResponse;
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        setItems(data.items);
+        setAnchorZone(data.anchorZone);
+        setDedupeStats(data.dedupeStats);
+        setSyncedAt(data.syncedAt);
+
+        if (options?.notifyOnSuccess) {
+          const dedupeNote =
+            data.dedupeStats.mergedDuplicatesCount > 0
+              ? ` • Đã gộp ${data.dedupeStats.mergedDuplicatesCount} tin trùng`
+              : '';
+          notifications.show({
+            title: 'Đã đồng bộ dữ liệu việc làm',
+            message: `Cập nhật ${data.items.length} tin tuyển dụng lúc ${formatTimeVi(data.syncedAt)}${dedupeNote}.`,
+            color: 'success',
+          });
+        }
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return;
+        }
+        if (controller.signal.aborted) {
+          return;
+        }
+        notifications.show({
+          title: 'Đồng bộ dữ liệu thất bại',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Không thể cập nhật danh sách việc làm. Vui lòng thử lại.',
+          color: 'danger',
+        });
+      } finally {
+        if (abortControllerRef.current === controller) {
+          setIsFetching(false);
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (isFirstRenderRef.current) {
+      isFirstRenderRef.current = false;
+      return;
+    }
+
+    void fetchFilteredJobs({
+      radiusKm,
+      minWage,
+      minTrust,
+      onlyMatchingSchedule,
+      selectedPeriods,
+    });
+  }, [fetchFilteredJobs, radiusKm, minWage, minTrust, onlyMatchingSchedule, selectedPeriods]);
+
+  useEffect(
+    () => () => {
+      abortControllerRef.current?.abort();
+    },
+    []
+  );
+
+  const handleManualRefresh = () => {
+    void fetchFilteredJobs(
+      {
+        radiusKm,
+        minWage,
+        minTrust,
+        onlyMatchingSchedule,
+        selectedPeriods,
+      },
+      { notifyOnSuccess: true }
+    );
+  };
+
+  const activeItem = items.find((item) => item.job.id === selectedJobId) ?? items[0] ?? null;
+  const refreshTooltip =
+    dedupeStats.mergedDuplicatesCount > 0
+      ? `Đồng bộ dữ liệu mới (cập nhật lúc ${formatTimeVi(syncedAt)} • gộp ${dedupeStats.mergedDuplicatesCount} tin trùng)`
+      : `Đồng bộ dữ liệu mới (cập nhật lúc ${formatTimeVi(syncedAt)})`;
+
+  return (
+    <Grid gap="md">
+      <Grid.Col span={{ base: 12, md: 7 }}>
+        <Box className={classes.leftPanel}>
+          <JobOpenMapDynamic
+            center={anchorZone}
+            radiusKm={Number(radiusKm) > 0 ? Number(radiusKm) : null}
+            items={items}
+            selectedJobId={activeItem?.job.id ?? null}
+            onSelectJob={(jobId) => setSelectedJobId(jobId)}
+          />
+        </Box>
+      </Grid.Col>
+
+      <Grid.Col span={{ base: 12, md: 5 }}>
+        <Stack gap="sm" className={classes.rightPanel}>
+          {activeItem ? (
+            <Card p="sm" className={classes.detailCard}>
+              <Stack gap={6}>
+                <Group justify="space-between" wrap="wrap" gap="xs">
+                  <Badge size="xs" color={JOB_STATUS_META[activeItem.job.status].color}>
+                    {JOB_STATUS_META[activeItem.job.status].label}
+                  </Badge>
+                  <Group gap="xs">
+                    {activeItem.job.duplicateCount > 1 ? (
+                      <Badge size="xs" color="brand" variant="outline">
+                        Gộp từ {activeItem.job.duplicateCount} nguồn
+                      </Badge>
+                    ) : null}
+                    <Badge size="xs" color={activeItem.matchPercent > 0 ? 'success' : 'neutral'}>
+                      Khớp {activeItem.matchPercent}% lịch rảnh
+                    </Badge>
+                  </Group>
+                </Group>
+
+                <Title order={2} size="h5" lineClamp={1}>
+                  {activeItem.job.title}
+                </Title>
+
+                <Text size="xs" fw={600} c="brand" lineClamp={1}>
+                  {activeItem.company.name}
+                </Text>
+
+                <Group gap="xs" wrap="nowrap">
+                  <Text size="xs" fw={700} c="success" className="app-tabular">
+                    {formatVnd(activeItem.job.hourlyWageVnd)}/giờ
+                  </Text>
+                  <Text size="xs" c="dimmed" className="app-tabular" lineClamp={1}>
+                    • Cách {activeItem.distanceKm.toFixed(1)} km • {activeItem.company.address}
+                  </Text>
+                </Group>
+
+                <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                  <TrustBadge company={activeItem.company} compact />
+                  <Button
+                    component={Link}
+                    href={`/jobs/${activeItem.job.id}`}
+                    size="xs"
+                    rightSection={<IconArrowRight size={14} />}
+                  >
+                    Chi tiết
+                  </Button>
+                </Group>
+              </Stack>
+            </Card>
+          ) : (
+            <Card p="sm">
+              <Text size="xs" c="dimmed" ta="center">
+                Không có công việc nào khớp bộ lọc hiện tại. Hãy nới rộng bán kính hoặc tắt bớt điều
+                kiện lọc.
+              </Text>
+            </Card>
+          )}
+
+          <Group
+            justify="space-between"
+            align="center"
+            wrap="nowrap"
+            gap="xs"
+            className={classes.listHeader}
+          >
+            <Title order={2} size="h4">
+              Danh sách việc làm ({items.length})
+            </Title>
+
+            <Group gap="xs" wrap="nowrap">
+              <Popover
+                opened={filtersOpened}
+                onChange={(opened) => {
+                  if (opened !== filtersOpened) {
+                    toggleFilters();
+                  }
+                }}
+                width={420}
+                position="bottom-end"
+                withArrow
+                trapFocus
+                shadow="md"
+              >
+                <Popover.Target>
+                  <ActionIcon
+                    variant="light"
+                    color="brand"
+                    aria-label={filtersOpened ? 'Đóng bộ lọc' : 'Mở bộ lọc'}
+                    aria-expanded={filtersOpened}
+                    onClick={toggleFilters}
+                  >
+                    <IconFilter size={17} />
+                  </ActionIcon>
+                </Popover.Target>
+                <Popover.Dropdown>
+                  <Stack gap="sm">
+                    <Switch
+                      label="Chỉ hiện việc khớp lịch rảnh"
+                      checked={onlyMatchingSchedule}
+                      onChange={(e) => setOnlyMatchingSchedule(e.currentTarget.checked)}
+                      color="success"
+                    />
+
+                    <Grid gap="sm">
+                      <Grid.Col span={{ base: 12, sm: 4 }}>
+                        <Select
+                          label="Bán kính quanh khu vực"
+                          value={radiusKm}
+                          onChange={(v) => setRadiusKm(v ?? '0')}
+                          data={[
+                            { value: '2', label: 'Trong vòng 2 km' },
+                            { value: '5', label: 'Trong vòng 5 km' },
+                            { value: '10', label: 'Trong vòng 10 km' },
+                            { value: '0', label: 'Toàn khu vực Hà Nội' },
+                          ]}
+                          allowDeselect={false}
+                        />
+                      </Grid.Col>
+                      <Grid.Col span={{ base: 12, sm: 4 }}>
+                        <Select
+                          label="Mức lương tối thiểu"
+                          value={minWage}
+                          onChange={(v) => setMinWage(v ?? '0')}
+                          data={[
+                            { value: '0', label: 'Tất cả mức lương' },
+                            { value: '25000', label: 'Từ 25.000đ/giờ' },
+                            { value: '30000', label: 'Từ 30.000đ/giờ' },
+                            { value: '40000', label: 'Từ 40.000đ/giờ' },
+                          ]}
+                          allowDeselect={false}
+                        />
+                      </Grid.Col>
+                      <Grid.Col span={{ base: 12, sm: 4 }}>
+                        <Select
+                          label="Điểm uy tín cơ sở"
+                          value={minTrust}
+                          onChange={(v) => setMinTrust(v ?? '0')}
+                          data={[
+                            {
+                              value: '0',
+                              label: 'Tất cả (bao gồm tin cảnh báo)',
+                            },
+                            { value: '3.5', label: 'Từ 3.5 ★ trở lên' },
+                            { value: '4.5', label: 'Từ 4.5 ★ (Uy tín cao)' },
+                          ]}
+                          allowDeselect={false}
+                        />
+                      </Grid.Col>
+                    </Grid>
+
+                    <Group gap="xs" align="center" wrap="wrap">
+                      <Text size="xs" fw={600} c="dimmed">
+                        Ca làm việc:
+                      </Text>
+                      <Chip.Group
+                        multiple
+                        value={selectedPeriods}
+                        onChange={(vals) => setSelectedPeriods(vals as ShiftPeriod[])}
+                      >
+                        <Group gap="xs">
+                          <Chip value="morning" size="xs">
+                            Ca Sáng
+                          </Chip>
+                          <Chip value="afternoon" size="xs">
+                            Ca Chiều
+                          </Chip>
+                          <Chip value="evening" size="xs">
+                            Ca Tối
+                          </Chip>
+                          <Chip value="weekend" size="xs">
+                            Cuối tuần
+                          </Chip>
+                        </Group>
+                      </Chip.Group>
+                    </Group>
+                  </Stack>
+                </Popover.Dropdown>
+              </Popover>
+
+              <Tooltip label={refreshTooltip}>
+                <ActionIcon
+                  variant="light"
+                  color="brand"
+                  loading={isFetching}
+                  aria-label="Đồng bộ dữ liệu mới"
+                  onClick={handleManualRefresh}
+                >
+                  <IconRefresh size={17} />
+                </ActionIcon>
+              </Tooltip>
+            </Group>
+          </Group>
+
+          <ScrollArea className={classes.jobListScroll} type="auto" offsetScrollbars="y">
+            <Stack gap="sm">
+              {items.map((item) => (
+                <JobListCard
+                  key={item.job.id}
+                  item={item}
+                  isSelected={activeItem?.job.id === item.job.id}
+                  onSelect={setSelectedJobId}
+                />
+              ))}
+            </Stack>
+          </ScrollArea>
+        </Stack>
+      </Grid.Col>
+    </Grid>
+  );
+}

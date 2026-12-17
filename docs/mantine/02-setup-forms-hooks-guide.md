@@ -1,30 +1,45 @@
-# Hướng dẫn Setup, Theme, Forms & Hooks (`v9.8`)
+# Hướng dẫn Setup, Theme, Forms & Hooks (`v9.8` + Next.js 16)
 
-Tài liệu này tóm tắt cấu hình nền tảng trong `client/`, pattern chuẩn Mantine v9 cho **Form (`@mantine/form`)**, **Hooks (`@mantine/hooks`)**, và hướng dẫn cài đặt theo nhu cầu các package mở rộng.
+Tài liệu này tóm tắt cấu hình nền tảng Next.js 16 App Router với Mantine v9, pattern chuẩn cho **Form (`@mantine/form`)**, **Hooks (`@mantine/hooks`)**, và trạng thái các package mở rộng trong [`package.json`](../../package.json).
 
 ---
 
-## 1. Setup, CSS Import Order & Theme
+## 1. Setup Next.js App Router, CSS Import Order & Theme
 
-### Thứ tự import CSS (`client/src/App.tsx`)
+### Thứ tự import CSS & `ColorSchemeScript` (`src/app/layout.tsx`)
 
-`@mantine/core/styles.css` **luôn phải đứng đầu tiên**, trước CSS của package mở rộng và trước toàn bộ `*.module.css` / Router:
+`@mantine/core/styles.css` **luôn phải đứng đầu tiên** trong [src/app/layout.tsx](../../src/app/layout.tsx), trước CSS của package mở rộng và trước `src/styles/global.css`. Đồng thời gắn `mantineHtmlProps` lên `<html>` và `<ColorSchemeScript defaultColorScheme="auto" />` trong `<head>` để tránh hydration mismatch / flash sáng-tối khi SSR:
 
 ```tsx
-// Thứ tự chuẩn khi có thêm package mở rộng:
 import '@mantine/core/styles.css';
-// import '@mantine/dates/styles.css';
-// import '@mantine/notifications/styles.css';
-// import '@mantine/tiptap/styles.css';
+import '@mantine/dropzone/styles.css';
+import '@mantine/notifications/styles.css';
+import '@openmapvn/openmapvn-gl/dist/maplibre-gl.css';
+import '@/styles/global.css';
 
-import { MantineProvider } from '@mantine/core';
-import { Router } from './Router';
-import { theme } from './theme';
+import type { ReactNode } from 'react';
+import { ColorSchemeScript, mantineHtmlProps } from '@mantine/core';
+import { AppProviders } from '@/components/Providers/AppProviders';
+
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="vi" {...mantineHtmlProps}>
+      <head>
+        <ColorSchemeScript defaultColorScheme="auto" />
+      </head>
+      <body>
+        <AppProviders>{children}</AppProviders>
+      </body>
+    </html>
+  );
+}
 ```
 
-### Theme tập trung & Semantic Tokens (`client/src/theme.ts`)
+`<MantineProvider>`, `<ModalsProvider>` và `<Notifications />` là Client Components nên được tách vào [src/components/Providers/AppProviders.tsx](../../src/components/Providers/AppProviders.tsx) (`'use client'`). Ngoài ra, [next.config.ts](../../next.config.ts) đã cấu hình `experimental.optimizePackageImports` cho toàn bộ các package `@mantine/*` và `@tabler/icons-react`.
 
-Đưa cấu hình lặp lại nhiều nơi (màu chủ đạo, radius mặc định, font, `defaultProps` của component, và `virtualColor` cho vai trò màu semantic) vào `createTheme` thay vì lặp lại trên từng trang:
+### Theme tập trung & Semantic Tokens (`src/theme.ts`)
+
+Đưa cấu hình lặp lại nhiều nơi (màu chủ đạo, radius mặc định, font `Be Vietnam Pro` qua `next/font/google`, `defaultProps` của component, và `virtualColor` cho vai trò màu semantic) vào `createTheme` tại [src/theme.ts](../../src/theme.ts):
 
 ```ts
 import { Button, createTheme, CSSVariablesResolver, virtualColor } from '@mantine/core';
@@ -57,17 +72,16 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
 
 ### Color Scheme (Light / Dark / Auto)
 
-- Sử dụng `useMantineColorScheme()` để đổi chế độ sáng/tối (xem mẫu [AppLayout.tsx](../../client/src/components/Layout/AppLayout.tsx)).
+- Sử dụng `useMantineColorScheme()` để đổi chế độ sáng/tối (xem mẫu [AppLayout.tsx](../../src/components/Layout/AppLayout.tsx)).
 - Trong CSS Modules, dùng các biến semantic tự thích ứng Light/Dark của Mantine (`--mantine-color-body`, `--mantine-color-default`, `--mantine-color-default-border`, `--mantine-color-text`, `--mantine-color-dimmed`, `--app-bg-subtle`), hoặc `light-dark(var(--mantine-color-...), var(--mantine-color-...))` không chứa mã hex hay shade số trực tiếp.
-- Tham khảo thêm về `ColorSchemeScript` (hiện đã gắn trong [client/.storybook/preview.tsx](../../client/.storybook/preview.tsx)) tại [`https://mantine.dev/theming/color-schemes/`](https://mantine.dev/theming/color-schemes/).
+- Tham khảo thêm hướng dẫn Next.js & Color Scheme tại [`https://mantine.dev/guides/next/`](https://mantine.dev/guides/next/) và [`https://mantine.dev/theming/color-schemes/`](https://mantine.dev/theming/color-schemes/).
 - Khi dùng `@mantine/dropzone`, đặt `pointer-events: none;` vào class `.dropzoneInner` trong `*.module.css` thay vì `style={{ pointerEvents: 'none' }}`.
 
 ---
 
 ## 2. Hướng dẫn sử dụng Forms (`@mantine/form`)
 
-> **Trạng thái package**: `@mantine/form` đã được cài sẵn trong [client/package.json](../../client/package.json).
-> Tài liệu gốc đầy đủ: [`https://mantine.dev/form/use-form/`](https://mantine.dev/form/use-form/)
+> **NOTE**: `@mantine/form` đã được cài sẵn trong [package.json](../../package.json). Tài liệu gốc đầy đủ: [`https://mantine.dev/form/use-form/`](https://mantine.dev/form/use-form/).
 
 ### Chuẩn Mantine v9: `mode: 'uncontrolled'` + `form.key()`
 
@@ -140,7 +154,7 @@ export function LoginForm({ onSubmit }: { onSubmit: (values: LoginValues) => Pro
 |---|---|---|
 | Built-in validators | `isNotEmpty`, `isEmail`, `hasLength`, `isInRange`, `matches` | [`/form/validators/`](https://mantine.dev/form/validators/) |
 | Schema validation (Zod / Valibot) | `schemaResolver(schema, { sync: true })` | [`/form/schema-validation/`](https://mantine.dev/form/schema-validation/) |
-| Lỗi từ API server & trạng thái | `form.setFieldError`, `form.setErrors`, `form.isDirty()`, `form.reset()` | [`/form/errors/`](https://mantine.dev/form/errors/) |
+| Lỗi từ Server Action / API | `form.setFieldError`, `form.setErrors`, `form.isDirty()`, `form.reset()` | [`/form/errors/`](https://mantine.dev/form/errors/) |
 | Dynamic lists / Nested fields | `form.insertListItem`, `form.removeListItem`, `form.reorderListItem` | [`/form/nested/`](https://mantine.dev/form/nested/) |
 | Chia nhỏ form nhiều tầng | `createFormContext<Values>()` (`FormProvider`, `useFormContext`) | [`/form/create-form-context/`](https://mantine.dev/form/create-form-context/) |
 | Theo dõi giá trị ở uncontrolled mode | `form.watch('field', ({ value }) => ...)` hoặc `form.getValues()` | [`/form/values/`](https://mantine.dev/form/values/) |
@@ -207,16 +221,16 @@ const columns = useMatches({ base: 1, sm: 2, lg: 4 });
 
 ---
 
-## 4. Trạng thái Package mở rộng trong `client/package.json`
+## 4. Trạng thái Package mở rộng trong `package.json`
 
-Các package đã cài sẵn: `@mantine/form`, `@mantine/dropzone`, `@mantine/modals`, `@mantine/notifications`, `@tabler/icons-react`, `@openmapvn/openmapvn-gl`. Chỉ chạy `yarn add` trong `client/` khi tính năng thực sự cần package chưa có:
+Các package đã cài sẵn: `@mantine/form`, `@mantine/dropzone`, `@mantine/modals`, `@mantine/notifications`, `@tabler/icons-react`, `@openmapvn/openmapvn-gl`. Chỉ chạy `yarn add` ở thư mục gốc khi tính năng thực sự cần package chưa có:
 
-| Nhu cầu | Lệnh `yarn add` (trong `client/`) | Tích hợp bắt buộc | Tài liệu |
+| Nhu cầu | Trạng thái / Lệnh cài đặt | Tích hợp bắt buộc | Tài liệu |
 |---|---|---|---|
-| **Icons** | `yarn add @tabler/icons-react` *(hoặc `@phosphor-icons/react`)* | Thống nhất 1 thư viện icon toàn dự án; chỉnh size theo theme/rem | [`/guides/icons/`](https://mantine.dev/guides/icons/) |
-| **Toast Notifications** | `yarn add @mantine/notifications` | Import `@mantine/notifications/styles.css` sau core CSS; gắn `<Notifications />` trong `MantineProvider` | [`/x/notifications/`](https://mantine.dev/x/notifications/) |
-| **Confirm / Promise Modals** | `yarn add @mantine/modals` | Bọc `<ModalsProvider>` trong `MantineProvider`; gọi `modals.openConfirmModal` | [`/x/modals/`](https://mantine.dev/x/modals/) |
+| **Icons** | Đã cài `@tabler/icons-react` | Thống nhất 1 thư viện icon toàn dự án; chỉnh size theo theme/rem | [`/guides/icons/`](https://mantine.dev/guides/icons/) |
+| **Toast Notifications** | Đã cài `@mantine/notifications` | Đã import CSS trong `src/app/layout.tsx` và gắn `<Notifications />` trong `AppProviders` | [`/x/notifications/`](https://mantine.dev/x/notifications/) |
+| **Confirm / Promise Modals** | Đã cài `@mantine/modals` | Đã bọc `<ModalsProvider>` trong `AppProviders`; gọi `modals.openConfirmModal` | [`/x/modals/`](https://mantine.dev/x/modals/) |
+| **File Dropzone** | Đã cài `@mantine/dropzone` | Đã import `@mantine/dropzone/styles.css` trong `src/app/layout.tsx` | [`/x/dropzone/`](https://mantine.dev/x/dropzone/) |
 | **Date / Time Pickers** | `yarn add @mantine/dates dayjs` | Import `@mantine/dates/styles.css` sau core CSS; bọc `<DatesProvider>` nếu cấu hình locale | [`/dates/getting-started/`](https://mantine.dev/dates/getting-started/) |
 | **Charts** | `yarn add @mantine/charts recharts` | Import `@mantine/charts/styles.css` | [`/charts/getting-started/`](https://mantine.dev/charts/getting-started/) |
 | **Command Palette (`Ctrl+K`)** | `yarn add @mantine/spotlight` | Import `@mantine/spotlight/styles.css` | [`/x/spotlight/`](https://mantine.dev/x/spotlight/) |
-| **File Dropzone** | `yarn add @mantine/dropzone` | Import `@mantine/dropzone/styles.css` | [`/x/dropzone/`](https://mantine.dev/x/dropzone/) |

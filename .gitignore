@@ -20,7 +20,7 @@ pids
 lib-cov
 
 # Coverage directory used by tools like istanbul
-coverage
+coverage/
 *.lcov
 
 # nyc test coverage
@@ -74,6 +74,7 @@ web_modules/
 
 # dotenv environment variable files
 .env
+.env*.local
 .env.development.local
 .env.test.local
 .env.production.local
@@ -84,8 +85,9 @@ web_modules/
 .parcel-cache
 
 # Next.js build output
-.next
-out
+.next/
+out/
+next-env.d.ts
 
 # Nuxt.js build / generate output
 .nuxt
@@ -132,6 +134,3 @@ dist
 .DS_Store
 .vitest/
 .vercel
-client/.aider-desk/skills/*
-
-client/storybook-static/*
