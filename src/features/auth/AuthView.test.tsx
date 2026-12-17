@@ -133,7 +133,7 @@ describe('AuthView', () => {
     });
 
     expect(mockRouter.replace).toHaveBeenCalledWith('/community?tab=review');
-    expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+    expect(mockRouter.refresh).not.toHaveBeenCalled();
   });
 
   it('displays error alert when authError is auth_callback_failed', () => {
@@ -182,7 +182,7 @@ describe('AuthView', () => {
     });
 
     expect(mockRouter.replace).toHaveBeenCalledWith('/schedule/setup');
-    expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+    expect(mockRouter.refresh).not.toHaveBeenCalled();
   });
 
   it('renders email confirmation panel and does not redirect when signUpAction returns requiresEmailConfirmation=true', async () => {
@@ -255,7 +255,7 @@ describe('ScheduleSetupView', () => {
     });
 
     expect(mockRouter.replace).toHaveBeenCalledWith('/');
-    expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+    expect(mockRouter.refresh).not.toHaveBeenCalled();
   });
 
   it('blocks submission when no busy ranges have been added', async () => {

@@ -147,7 +147,7 @@ describe('AppLayout', () => {
       expect(mockSignOutAction).toHaveBeenCalledTimes(1);
     });
     expect(mockRouter.replace).toHaveBeenCalledWith('/login');
-    expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+    expect(mockRouter.refresh).not.toHaveBeenCalled();
   });
 
   it('hydrates AppLayout without recoverable errors when localStorage has dark color scheme', async () => {

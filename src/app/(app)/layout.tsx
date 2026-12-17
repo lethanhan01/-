@@ -1,4 +1,4 @@
-import { Suspense, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { AppLayout } from '@/components/Layout/AppLayout';
 import { requireOnboardedUser } from '@/server/dal/auth';
 import { getUnreadMessagesCount } from '@/server/dal/messages';
@@ -14,10 +14,8 @@ export default async function AppGroupLayout({ children }: Readonly<AppGroupLayo
   const unreadTotal = await getUnreadMessagesCount(user.id);
 
   return (
-    <Suspense fallback={null}>
-      <AppLayout profile={profile} unreadMessagesCount={unreadTotal}>
-        {children}
-      </AppLayout>
-    </Suspense>
+    <AppLayout profile={profile} unreadMessagesCount={unreadTotal}>
+      {children}
+    </AppLayout>
   );
 }

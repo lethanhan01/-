@@ -262,7 +262,13 @@ describe('domain schemas', () => {
     });
 
     it('rejects missing company reference, low wage, empty shifts, or short text', () => {
-      expect(shareTrustedJobSchema.safeParse(baseJob).success).toBe(false);
+      const missingCompany = shareTrustedJobSchema.safeParse(baseJob);
+      expect(missingCompany.success).toBe(false);
+      if (!missingCompany.success) {
+        expect(missingCompany.error.issues.map((issue) => issue.message)).toContain(
+          'Cần chọn doanh nghiệp có sẵn hoặc nhập tên địa điểm mới'
+        );
+      }
       expect(
         shareTrustedJobSchema.safeParse({
           ...baseJob,
@@ -319,9 +325,16 @@ describe('domain schemas', () => {
       expect(
         submitApplicationSchema.safeParse({ ...validApp, selectedShiftIds: ['shift-1'] }).success
       ).toBe(false);
-      expect(
-        submitApplicationSchema.safeParse({ ...validApp, confirmedTerms: false }).success
-      ).toBe(false);
+      const unconfirmedTerms = submitApplicationSchema.safeParse({
+        ...validApp,
+        confirmedTerms: false,
+      });
+      expect(unconfirmedTerms.success).toBe(false);
+      if (!unconfirmedTerms.success) {
+        expect(unconfirmedTerms.error.issues[0]?.message).toBe(
+          'Bạn cần xác nhận đã đọc điều khoản công việc'
+        );
+      }
     });
 
     it('validates submitScamReportSchema', () => {
@@ -401,8 +414,15 @@ describe('domain schemas', () => {
         expect(valid.data.lng).toBe(105.7825);
       }
 
-      expect(jobsFilterQuerySchema.safeParse({ lat: '21.0368' }).success).toBe(false);
+      const partialLat = jobsFilterQuerySchema.safeParse({ lat: '21.0368' });
+      expect(partialLat.success).toBe(false);
+      if (!partialLat.success) {
+        expect(partialLat.error.issues[0]?.message).toBe('Cần cung cấp đồng thời cả lat và lng');
+      }
       expect(jobsFilterQuerySchema.safeParse({ lng: '105.7825' }).success).toBe(false);
+      expect(jobsFilterQuerySchema.safeParse({ lat: 'Infinity', lng: '105.7825' }).success).toBe(
+        false
+      );
       expect(jobsFilterQuerySchema.safeParse({ lat: '91', lng: '105.7825' }).success).toBe(false);
       expect(jobsFilterQuerySchema.safeParse({ lat: '21.0368', lng: '181' }).success).toBe(false);
       expect(jobsFilterQuerySchema.safeParse({ lat: 'abc', lng: '105.7825' }).success).toBe(false);

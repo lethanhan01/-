@@ -175,7 +175,6 @@ export function AuthView({ defaultTab = 'login', returnTo, authError }: AuthView
         color: 'success',
       });
       router.replace(result.data.redirectTo);
-      router.refresh();
     } catch {
       setAuthBannerError('Không thể đăng nhập lúc này. Vui lòng thử lại.');
     } finally {
@@ -236,7 +235,6 @@ export function AuthView({ defaultTab = 'login', returnTo, authError }: AuthView
         color: 'success',
       });
       router.replace(result.data.redirectTo ?? '/schedule/setup');
-      router.refresh();
     } catch {
       setAuthBannerError('Không thể đăng ký tài khoản lúc này. Vui lòng thử lại.');
     } finally {

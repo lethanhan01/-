@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { Suspense, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -87,9 +87,36 @@ function resolveProfileTab(pathname: string, tabParam: string | null): string | 
   return tabParam || 'profile';
 }
 
+function ProfileMenuItemsStatic({ currentProfileTab }: { currentProfileTab: string | null }) {
+  return (
+    <>
+      {PROFILE_MENU_ITEMS.map(({ tab, href, label, icon: ItemIcon }) => {
+        const isActiveTab = currentProfileTab === tab;
+        return (
+          <Menu.Item
+            key={tab}
+            component={Link}
+            href={href}
+            leftSection={<ItemIcon size={15} />}
+            c={isActiveTab ? 'brand' : undefined}
+            fw={isActiveTab ? 600 : undefined}
+          >
+            {label}
+          </Menu.Item>
+        );
+      })}
+    </>
+  );
+}
+
+function ProfileMenuItems({ pathname }: { pathname: string }) {
+  const searchParams = useSearchParams();
+  const currentProfileTab = resolveProfileTab(pathname, searchParams?.get('tab') ?? null);
+  return <ProfileMenuItemsStatic currentProfileTab={currentProfileTab} />;
+}
+
 export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<AppLayoutProps>) {
   const pathname = usePathname() ?? '/';
-  const searchParams = useSearchParams();
   const router = useRouter();
   const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>({
     key: 'svjob_sidebar_collapsed_v1',
@@ -100,7 +127,6 @@ export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<A
   const displayName = profile.fullName;
   const displayUniversity = profile.university;
   const avatarInitial = displayName.trim().slice(0, 1).toUpperCase() || 'U';
-  const currentProfileTab = resolveProfileTab(pathname, searchParams?.get('tab') ?? null);
 
   const handleLogout = async () => {
     if (isSigningOut) {
@@ -118,7 +144,6 @@ export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<A
         return;
       }
       router.replace('/login');
-      router.refresh();
     } catch {
       notifications.show({
         title: 'Đăng xuất thất bại',
@@ -212,21 +237,9 @@ export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<A
 
                 <Menu.Divider />
 
-                {PROFILE_MENU_ITEMS.map(({ tab, href, label, icon: ItemIcon }) => {
-                  const isActiveTab = currentProfileTab === tab;
-                  return (
-                    <Menu.Item
-                      key={tab}
-                      component={Link}
-                      href={href}
-                      leftSection={<ItemIcon size={15} />}
-                      c={isActiveTab ? 'brand' : undefined}
-                      fw={isActiveTab ? 600 : undefined}
-                    >
-                      {label}
-                    </Menu.Item>
-                  );
-                })}
+                <Suspense fallback={<ProfileMenuItemsStatic currentProfileTab={null} />}>
+                  <ProfileMenuItems pathname={pathname} />
+                </Suspense>
 
                 <Menu.Divider />
 

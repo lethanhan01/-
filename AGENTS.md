@@ -5,7 +5,7 @@ These rules are mandatory for every UI, Server Component, Server Action, and dat
 ## 1. Verified Project Stack (`package.json`)
 
 - **Framework & Routing**: `next` `^16.0.0` (App Router, Turbopack), `react` `^19.2.0`, `react-dom` `^19.2.0`, `server-only` `^0.0.1`
-- **Database, Auth & Validation**: `drizzle-orm` `^0.45.4`, `drizzle-kit` `^0.31.11`, `postgres` `^3.4.5`, `@supabase/ssr` `^0.12.7`, `@supabase/supabase-js` `^2.120.1`, `zod` `^3.24.4`
+- **Database, Auth & Validation**: `drizzle-orm` `^0.45.4`, `drizzle-kit` `^0.31.11`, `postgres` `^3.4.5`, `@supabase/ssr` `^0.12.7`, `@supabase/supabase-js` `^2.120.1`, `zod` `^4.6.7`
 - **UI Core, Hooks & Extensions**: `@mantine/core` `9.8.0`, `@mantine/hooks` `9.8.0`, `@mantine/form` `9.8.0`, `@mantine/dropzone` `9.8.0`, `@mantine/modals` `9.8.0`, `@mantine/notifications` `9.8.0`
 - **Icons & Map**: `@tabler/icons-react` `^3.51.0`, `@openmapvn/openmapvn-gl` `^1.0.1`
 - **Styling Toolchain**: `postcss-preset-mantine` `1.18.0`, `postcss-simple-vars` (`$mantine-breakpoint-xs`..`xl` in `postcss.config.cjs`), `stylelint` (`stylelint-config-standard`)

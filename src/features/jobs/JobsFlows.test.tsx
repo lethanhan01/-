@@ -761,7 +761,7 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
     });
 
     expect(mockRouter.push).toHaveBeenCalledWith('/profile?tab=history');
-    expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+    expect(mockRouter.refresh).not.toHaveBeenCalled();
   });
 
   it('MH-01: renders neutral unreviewed badge and handles null anchorZone / null distanceKm gracefully', () => {

@@ -114,14 +114,14 @@ export const shareTrustedJobSchema = z
   .superRefine((data, ctx) => {
     if (!data.companyId && !data.newCompanyName) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Cần chọn doanh nghiệp có sẵn hoặc nhập tên địa điểm mới',
         path: ['companyId'],
       });
     }
     if (!data.companyId && !data.district && !data.zoneId) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Cần cung cấp quận/huyện hoặc khu vực neo',
         path: ['district'],
       });
@@ -130,14 +130,14 @@ export const shareTrustedJobSchema = z
     const hasLng = data.lng !== undefined;
     if (hasLat !== hasLng) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Cần cung cấp đồng thời cả lat và lng',
         path: [hasLat ? 'lng' : 'lat'],
       });
     }
     if (!data.companyId && !data.zoneId && (!hasLat || !hasLng)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Cần chọn khu vực bản đồ hoặc cung cấp tọa độ hợp lệ',
         path: ['zoneId'],
       });
@@ -159,7 +159,7 @@ export const submitApplicationSchema = z.object({
   attachmentPath: z.string().trim().min(1).max(500).nullable().optional().default(null),
   attachmentName: z.string().trim().min(1).max(255).nullable().optional().default(null),
   confirmedTerms: z.literal(true, {
-    errorMap: () => ({ message: 'Bạn cần xác nhận đã đọc điều khoản công việc' }),
+    error: 'Bạn cần xác nhận đã đọc điều khoản công việc',
   }),
 });
 
@@ -186,7 +186,7 @@ export const sendMessageSchema = z
     path: ['text'],
   });
 
-const optionalCoercedNumber = (schema: z.ZodNumber) =>
+const optionalCoercedNumber = (schema: z.ZodType<number, unknown>) =>
   z.preprocess(
     (val) =>
       val === '' || val === null || (typeof val === 'string' && val.trim() === '')
@@ -257,7 +257,7 @@ export const jobsFilterQuerySchema = z
     const hasLng = data.lng !== undefined;
     if (hasLat !== hasLng) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Cần cung cấp đồng thời cả lat và lng',
         path: [hasLat ? 'lng' : 'lat'],
       });

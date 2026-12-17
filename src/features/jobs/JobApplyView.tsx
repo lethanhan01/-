@@ -136,7 +136,6 @@ export function JobApplyView({
         color: 'success',
       });
       router.push('/profile?tab=history');
-      router.refresh();
     } catch (error) {
       notifications.show({
         title: 'Không thể gửi hồ sơ ứng tuyển',
