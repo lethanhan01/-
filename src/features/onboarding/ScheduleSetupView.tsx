@@ -10,17 +10,18 @@ import {
   Button,
   Card,
   Group,
-  Select,
   SimpleGrid,
   Stack,
   Text,
   TextInput,
   Title,
+  UnstyledButton,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { busyMapToBlocks, createEmptyBusyMap } from '@/domain/scheduleParser';
 import { WEEKDAYS, type BusyScheduleMap, type StudentProfile, type Weekday } from '@/domain/types';
 import { completeScheduleSetupAction } from '@/server/actions/auth';
+import classes from './ScheduleSetupView.module.css';
 
 export interface ScheduleSetupViewProps {
   profile: StudentProfile;
@@ -190,14 +191,11 @@ export function ScheduleSetupView({ profile, initialBusySchedule }: ScheduleSetu
               </Alert>
             ) : null}
 
-            <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
-              <Select
-                label="Ngày"
-                allowDeselect={false}
-                value={day}
-                onChange={(value) => setDay((value as Weekday | null) ?? 'mon')}
-                data={WEEKDAYS.map((item) => ({ value: item.key, label: item.label }))}
-              />
+            <Text size="sm" fw={600}>
+              Đang chỉnh sửa: {WEEKDAYS.find((item) => item.key === day)?.label}
+            </Text>
+
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
               <TextInput
                 label="Giờ bắt đầu"
                 type="time"
@@ -222,18 +220,31 @@ export function ScheduleSetupView({ profile, initialBusySchedule }: ScheduleSetu
               {WEEKDAYS.map((item) => {
                 const ranges = getBusyRanges(busySchedule[item.key] ?? []);
                 return (
-                  <Card key={item.key} p="sm" withBorder>
+                  <Card
+                    key={item.key}
+                    p="sm"
+                    withBorder
+                    className={classes.dayCard}
+                    mod={{ selected: day === item.key }}
+                  >
                     <Stack gap="xs">
-                      <Group justify="space-between">
-                        <Text fw={700} size="sm">
-                          {item.label}
-                        </Text>
-                        {ranges.length > 0 ? (
-                          <Badge color="danger">Đã chọn bận</Badge>
-                        ) : (
-                          <Badge color="success">Rảnh</Badge>
-                        )}
-                      </Group>
+                      <UnstyledButton
+                        className={classes.daySelect}
+                        aria-label={`Chọn ngày ${item.label} để chỉnh sửa`}
+                        aria-pressed={day === item.key}
+                        onClick={() => setDay(item.key)}
+                      >
+                        <Group justify="space-between">
+                          <Text fw={700} size="sm">
+                            {item.label}
+                          </Text>
+                          {ranges.length > 0 ? (
+                            <Badge color="danger">Đã chọn bận</Badge>
+                          ) : (
+                            <Badge color="success">Rảnh</Badge>
+                          )}
+                        </Group>
+                      </UnstyledButton>
                       {ranges.length > 0 ? (
                         <Stack gap={6}>
                           {ranges.map((range) => (

@@ -230,18 +230,24 @@ describe('ScheduleSetupView', () => {
 
     expect(screen.getByRole('heading', { name: /Thiết lập lịch rảnh/i })).toBeInTheDocument();
     expect(screen.getByText(/Lê Minh Tuấn/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Ngày$/i)).not.toBeInTheDocument();
 
-    // Default range is 07:20 - 08:30 on Monday
+    const tuesdayCard = screen.getByRole('button', { name: /Chọn ngày Thứ 3 để chỉnh sửa/i });
+    await user.click(tuesdayCard);
+    expect(tuesdayCard).toHaveAttribute('aria-pressed', 'true');
+
+    // Default range is 07:20 - 08:30
     await user.click(screen.getByRole('button', { name: /Thêm khung giờ bận/i }));
     expect(screen.getByText('07:20 - 08:30')).toBeInTheDocument();
 
-    // Add second range: 13:30 - 15:30 on Monday
+    // Add a second range on Wednesday: 13:30 - 15:30
     const startInput = screen.getByLabelText(/Giờ bắt đầu/i);
     const endInput = screen.getByLabelText(/Giờ kết thúc/i);
     await user.clear(startInput);
     await user.type(startInput, '13:30');
     await user.clear(endInput);
     await user.type(endInput, '15:30');
+    await user.click(screen.getByRole('button', { name: /Chọn ngày Thứ 4 để chỉnh sửa/i }));
     await user.click(screen.getByRole('button', { name: /Thêm khung giờ bận/i }));
     expect(screen.getByText('13:30 - 15:30')).toBeInTheDocument();
 
@@ -249,8 +255,8 @@ describe('ScheduleSetupView', () => {
 
     await waitFor(() => {
       expect(mockCompleteScheduleSetupAction).toHaveBeenCalledWith([
-        { weekday: 'mon', startMinute: 440, endMinute: 510 },
-        { weekday: 'mon', startMinute: 810, endMinute: 930 },
+        { weekday: 'tue', startMinute: 440, endMinute: 510 },
+        { weekday: 'wed', startMinute: 810, endMinute: 930 },
       ]);
     });
 

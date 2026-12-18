@@ -12,11 +12,29 @@
 
 .timeHeader,
 .dayHeader {
+  width: 100%;
   height: rem(36px);
   display: flex;
   align-items: center;
   justify-content: center;
   border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.dayHeader {
+  @mixin hover {
+    background-color: var(--mantine-color-default-hover);
+  }
+
+  &[data-selected] {
+    background-color: var(--mantine-color-success-light);
+    border-bottom-color: var(--mantine-color-success-filled);
+    color: var(--mantine-color-success-filled);
+  }
+
+  &:focus-visible {
+    outline: rem(2px) solid var(--mantine-color-success-filled);
+    outline-offset: rem(-2px);
+  }
 }
 
 .timeLabels {

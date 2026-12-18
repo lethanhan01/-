@@ -24,7 +24,6 @@ import {
   Button,
   Card,
   Group,
-  Select,
   SimpleGrid,
   Stack,
   Table,
@@ -496,13 +495,6 @@ function ScheduleTabPanel({
           </Group>
 
           <Group align="end" wrap="wrap">
-            <Select
-              label="Ngày"
-              value={rangeDay}
-              onChange={(value) => setRangeDay((value as Weekday | null) ?? 'mon')}
-              data={WEEKDAYS.map((day) => ({ value: day.key, label: day.label }))}
-              w={160}
-            />
             <TextInput
               label="Từ"
               type="time"
@@ -528,9 +520,18 @@ function ScheduleTabPanel({
             <Box className={classes.scheduleViewport}>
               <Box className={classes.timeHeader} />
               {WEEKDAYS.map((day) => (
-                <Text key={day.key} className={classes.dayHeader} ta="center" size="sm" fw={700}>
-                  {day.label}
-                </Text>
+                <UnstyledButton
+                  key={day.key}
+                  className={classes.dayHeader}
+                  mod={{ selected: rangeDay === day.key }}
+                  aria-label={`Chọn ngày ${day.label} để chỉnh sửa giờ bận`}
+                  aria-pressed={rangeDay === day.key}
+                  onClick={() => setRangeDay(day.key)}
+                >
+                  <Text ta="center" size="sm" fw={700}>
+                    {day.label}
+                  </Text>
+                </UnstyledButton>
               ))}
               <Box className={classes.timeLabels}>
                 {Array.from({ length: 25 }, (_, hour) => (

@@ -203,12 +203,18 @@ describe('ProfileScheduleView (MH-02)', () => {
     expect(mockRouter.replace).toHaveBeenCalledWith('/profile?tab=schedule', { scroll: false });
     expect(screen.queryByRole('button', { name: /Nạp nhanh TKB mẫu/i })).not.toBeInTheDocument();
 
-    // Default inputs are mon 07:20 -> 08:30 (440 -> 510)
+    const tuesdayHeader = screen.getByRole('button', {
+      name: /Chọn ngày Thứ 3 để chỉnh sửa giờ bận/i,
+    });
+    await user.click(tuesdayHeader);
+    expect(tuesdayHeader).toHaveAttribute('aria-pressed', 'true');
+
+    // Default inputs are 07:20 -> 08:30 (440 -> 510) on the selected day
     await user.click(screen.getByRole('button', { name: /Thêm giờ bận/i }));
 
     await waitFor(() => {
       expect(mockSaveBusyScheduleAction).toHaveBeenCalledWith([
-        { weekday: 'mon', startMinute: 440, endMinute: 510 },
+        { weekday: 'tue', startMinute: 440, endMinute: 510 },
       ]);
     });
 
