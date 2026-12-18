@@ -12,13 +12,14 @@ export const metadata: Metadata = {
 
 export default async function ScheduleSetupPage() {
   const user = await requireAuth({ mode: 'redirect' });
-  const profile = await getOrCreateProfile(user);
+  const [profile, initialBusySchedule] = await Promise.all([
+    getOrCreateProfile(user),
+    getBusyScheduleByUserId(user.id),
+  ]);
 
   if (profile.scheduleSetupCompleted) {
     redirect('/');
   }
-
-  const initialBusySchedule = await getBusyScheduleByUserId(user.id);
 
   return <ScheduleSetupView profile={profile} initialBusySchedule={initialBusySchedule} />;
 }

@@ -3,12 +3,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-const { mockRequireOnboardedUser, mockGetThreadMessagesForUser } = vi.hoisted(() => ({
-  mockRequireOnboardedUser: vi.fn(),
-  mockGetThreadMessagesForUser: vi.fn(),
-}));
+const { mockRequireAuth, mockRequireOnboardedUser, mockGetThreadMessagesForUser } = vi.hoisted(
+  () => ({
+    mockRequireAuth: vi.fn(),
+    mockRequireOnboardedUser: vi.fn(),
+    mockGetThreadMessagesForUser: vi.fn(),
+  })
+);
 
 vi.mock('@/server/dal/auth', () => ({
+  requireAuth: mockRequireAuth,
   requireOnboardedUser: mockRequireOnboardedUser,
 }));
 
@@ -25,15 +29,17 @@ const THREAD_ID = '77777777-7777-4777-8777-777777777777';
 describe('GET /api/messages/[threadId]', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRequireAuth.mockResolvedValue({ id: USER_ID });
   });
 
   it('returns 401 when unauthenticated', async () => {
-    mockRequireOnboardedUser.mockRejectedValue(new UnauthorizedError());
+    mockRequireAuth.mockRejectedValue(new UnauthorizedError());
 
     const request = new NextRequest(`http://localhost:3000/api/messages/${THREAD_ID}`);
     const response = await GET(request, { params: Promise.resolve({ threadId: THREAD_ID }) });
 
     expect(response.status).toBe(401);
+    expect(mockRequireAuth).toHaveBeenCalledWith({ mode: 'throw', verification: 'claims' });
     expect(mockGetThreadMessagesForUser).not.toHaveBeenCalled();
   });
 
@@ -116,6 +122,10 @@ describe('GET /api/messages/[threadId]', () => {
     const response = await GET(request, { params: Promise.resolve({ threadId: THREAD_ID }) });
 
     expect(response.status).toBe(200);
+    expect(mockRequireOnboardedUser).toHaveBeenCalledWith({
+      mode: 'throw',
+      verification: 'claims',
+    });
     expect(mockGetThreadMessagesForUser).toHaveBeenCalledWith(USER_ID, THREAD_ID, afterIso);
     await expect(response.json()).resolves.toEqual({ messages });
   });

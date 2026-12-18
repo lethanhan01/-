@@ -3,12 +3,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-const { mockRequireOnboardedUser, mockGetFilteredJobsForUser } = vi.hoisted(() => ({
-  mockRequireOnboardedUser: vi.fn(),
-  mockGetFilteredJobsForUser: vi.fn(),
-}));
+const { mockRequireAuth, mockRequireOnboardedUser, mockGetFilteredJobsForUser } = vi.hoisted(
+  () => ({
+    mockRequireAuth: vi.fn(),
+    mockRequireOnboardedUser: vi.fn(),
+    mockGetFilteredJobsForUser: vi.fn(),
+  })
+);
 
 vi.mock('@/server/dal/auth', () => ({
+  requireAuth: mockRequireAuth,
   requireOnboardedUser: mockRequireOnboardedUser,
 }));
 
@@ -24,26 +28,38 @@ const USER_ID = '11111111-1111-4111-8111-111111111111';
 describe('GET /api/jobs', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRequireAuth.mockResolvedValue({ id: USER_ID });
   });
 
   it('returns 401 when unauthenticated', async () => {
-    mockRequireOnboardedUser.mockRejectedValue(new UnauthorizedError());
+    mockRequireAuth.mockRejectedValue(new UnauthorizedError());
 
     const request = new NextRequest('http://localhost:3000/api/jobs');
     const response = await GET(request);
 
     expect(response.status).toBe(401);
+    expect(mockRequireAuth).toHaveBeenCalledWith({ mode: 'throw', verification: 'claims' });
     expect(mockGetFilteredJobsForUser).not.toHaveBeenCalled();
   });
 
   it('returns 403 when schedule setup is not completed', async () => {
     mockRequireOnboardedUser.mockRejectedValue(new ForbiddenError('SCHEDULE_SETUP_REQUIRED'));
+    mockGetFilteredJobsForUser.mockResolvedValue({
+      items: [],
+      anchorZone: null,
+      dedupeStats: { expiredHiddenCount: 0, mergedDuplicatesCount: 0 },
+      busySchedule: { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] },
+      syncedAt: '2026-03-01T10:00:00.000Z',
+    });
 
     const request = new NextRequest('http://localhost:3000/api/jobs');
     const response = await GET(request);
 
     expect(response.status).toBe(403);
-    expect(mockGetFilteredJobsForUser).not.toHaveBeenCalled();
+    expect(mockRequireOnboardedUser).toHaveBeenCalledWith({
+      mode: 'throw',
+      verification: 'claims',
+    });
   });
 
   it('returns 400 for invalid filter query parameters', async () => {
@@ -145,10 +161,13 @@ describe('GET /api/jobs', () => {
     );
     const okRes = await GET(okReq);
     expect(okRes.status).toBe(200);
-    expect(mockGetFilteredJobsForUser).toHaveBeenCalledWith(USER_ID, {
-      origin: { lat: 21.0368, lng: 105.7825 },
-      radiusKm: 5,
-    });
+    expect(mockGetFilteredJobsForUser).toHaveBeenCalledWith(
+      USER_ID,
+      expect.objectContaining({
+        origin: { lat: 21.0368, lng: 105.7825 },
+        radiusKm: 5,
+      })
+    );
   });
 
   it('returns 200 with anchorZone: null when database has no anchor zones', async () => {

@@ -1,8 +1,8 @@
 import { notFound } from 'next/navigation';
 import { uuidSchema } from '@/domain/schemas';
 import { JobApplyView } from '@/features/jobs/JobApplyView';
-import { requireOnboardedUser } from '@/server/dal/auth';
-import { getJobDetailById } from '@/server/dal/jobs';
+import { requireAuth, requireOnboardedUser } from '@/server/dal/auth';
+import { getJobApplyDataById } from '@/server/dal/jobs';
 
 interface JobApplyPageProps {
   params: Promise<{ jobId: string }>;
@@ -15,8 +15,11 @@ export default async function JobApplyPage({ params }: Readonly<JobApplyPageProp
     return notFound();
   }
 
-  const { user, profile } = await requireOnboardedUser({ mode: 'redirect' });
-  const detail = await getJobDetailById(user.id, parsedId.data);
+  const user = await requireAuth({ mode: 'redirect' });
+  const [{ profile }, detail] = await Promise.all([
+    requireOnboardedUser({ mode: 'redirect' }),
+    getJobApplyDataById(user.id, parsedId.data),
+  ]);
   if (!detail) {
     return notFound();
   }

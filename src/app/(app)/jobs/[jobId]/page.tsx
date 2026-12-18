@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation';
 import { uuidSchema } from '@/domain/schemas';
 import { JobDetailView } from '@/features/jobs/JobDetailView';
-import { requireOnboardedUser } from '@/server/dal/auth';
+import { requireAuth, requireOnboardedUser } from '@/server/dal/auth';
 import { getJobDetailById } from '@/server/dal/jobs';
 
 interface JobDetailPageProps {
@@ -15,8 +15,11 @@ export default async function JobDetailPage({ params }: Readonly<JobDetailPagePr
     return notFound();
   }
 
-  const { user } = await requireOnboardedUser({ mode: 'redirect' });
-  const detail = await getJobDetailById(user.id, parsedId.data);
+  const user = await requireAuth({ mode: 'redirect' });
+  const [, detail] = await Promise.all([
+    requireOnboardedUser({ mode: 'redirect' }),
+    getJobDetailById(user.id, parsedId.data),
+  ]);
   if (!detail) {
     return notFound();
   }
