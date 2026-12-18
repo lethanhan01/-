@@ -98,16 +98,18 @@ export async function loadCompaniesWithPhotosByIds(
   companyIds: readonly string[],
   db: AppDatabase = getDb()
 ): Promise<Company[]> {
-  const validIds = Array.from(
-    new Set(companyIds.filter((id) => uuidSchema.safeParse(id).success))
-  );
+  const validIds = Array.from(new Set(companyIds.filter((id) => uuidSchema.safeParse(id).success)));
   if (validIds.length === 0) {
     return [];
   }
 
   const [companyRows, photoRows] = await withDbRetry(() =>
     Promise.all([
-      db.select().from(companies).where(inArray(companies.id, validIds)).orderBy(asc(companies.name)),
+      db
+        .select()
+        .from(companies)
+        .where(inArray(companies.id, validIds))
+        .orderBy(asc(companies.name)),
       db
         .select()
         .from(companyPhotos)

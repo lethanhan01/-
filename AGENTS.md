@@ -5,7 +5,7 @@ These rules are mandatory for every UI, Server Component, Server Action, and dat
 ## 1. Verified Project Stack (`package.json`)
 
 - **Framework & Routing**: `next` `^16.0.0` (App Router, Turbopack), `react` `^19.2.0`, `react-dom` `^19.2.0`, `server-only` `^0.0.1`
-- **Database, Auth & Validation**: `drizzle-orm` `^0.45.4`, `drizzle-kit` `^0.31.11`, `postgres` `^3.4.5`, `@supabase/ssr` `^0.12.7`, `@supabase/supabase-js` `^2.120.1`, `zod` `^4.6.7`
+- **Database, Auth & Validation**: `drizzle-orm` `^0.45.4`, `drizzle-kit` `^0.31.11`, `pg` `^8.23.1` (`@types/pg` `^8.23.1`), `@supabase/ssr` `^0.12.7`, `@supabase/supabase-js` `^2.120.1`, `zod` `^4.6.7`
 - **UI Core, Hooks & Extensions**: `@mantine/core` `9.8.0`, `@mantine/hooks` `9.8.0`, `@mantine/form` `9.8.0`, `@mantine/dropzone` `9.8.0`, `@mantine/modals` `9.8.0`, `@mantine/notifications` `9.8.0`
 - **Icons & Map**: `@tabler/icons-react` `^3.51.0`, `@openmapvn/openmapvn-gl` `^1.0.1`
 - **Styling Toolchain**: `postcss-preset-mantine` `1.18.0`, `postcss-simple-vars` (`$mantine-breakpoint-xs`..`xl` in `postcss.config.cjs`), `stylelint` (`stylelint-config-standard`)
@@ -22,8 +22,8 @@ These rules are mandatory for every UI, Server Component, Server Action, and dat
    - Every Server Action (`src/server/actions/*`), Route Handler (`src/app/api/*`), and DAL function (`src/server/dal/*`) MUST enforce authentication/ownership and validate inputs with Zod.
    - All 16 `public.*` tables have Row Level Security (RLS) enabled with zero PostgREST policies (`drizzle/0001_enable_rls.sql`), blocking direct browser PostgREST access while server-side Drizzle accesses PostgreSQL through the DAL.
 3. **Dual PostgreSQL Connections**:
-   - Runtime (`src/server/db/index.ts`): uses `DATABASE_URL` (Supabase Transaction Pooler, port `6543`) with `prepare: false`.
-   - CLI migrations & seed (`drizzle.config.ts`, `src/server/db/cliClient.ts`): uses `DIRECT_URL` (Direct Connection / Session Pooler, port `5432`).
+   - Runtime (`src/server/db/index.ts`): uses `DATABASE_URL` (Supabase Transaction Pooler, port `6543`) via `pg` (`node-postgres` `pg.Pool`, `max: 10`, unnamed parameterized queries compatible with Supavisor Transaction Pooler).
+   - CLI migrations & seed (`drizzle.config.ts`, `src/server/db/cliClient.ts`): uses `DIRECT_URL` (Direct Connection / Session Pooler, port `5432`) via `pg.Pool` (`max: 1`).
 4. **Offline Build Resilience**:
    - `yarn build` (`next build`) MUST succeed cleanly without `.env.local`. Never require live DB or Supabase connections at module-load time.
 

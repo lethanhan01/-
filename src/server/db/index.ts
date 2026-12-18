@@ -65,7 +65,9 @@ export function resolvePgSslConfig(rawUrl: string): false | { rejectUnauthorized
   }
 }
 
-export function getPgPoolOptions(nodeEnv: string = process.env.NODE_ENV ?? 'development'): PgPoolOptions {
+export function getPgPoolOptions(
+  nodeEnv: string = process.env.NODE_ENV ?? 'development'
+): PgPoolOptions {
   const isProd = nodeEnv === 'production';
   return {
     max: 10,

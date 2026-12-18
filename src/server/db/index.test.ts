@@ -38,13 +38,7 @@ vi.mock('@/lib/env', () => ({
   getServerEnv: () => mockGetServerEnv(),
 }));
 
-import {
-  getDb,
-  getPgPoolOptions,
-  getPool,
-  resolvePgSslConfig,
-  sanitizeDatabaseUrl,
-} from './index';
+import { getDb, getPgPoolOptions, getPool, resolvePgSslConfig, sanitizeDatabaseUrl } from './index';
 
 describe('server/db pg.Pool configuration', () => {
   beforeEach(() => {

@@ -125,7 +125,10 @@ describe('1-RTT parallel route loading across (app) and /schedule/setup', () => 
   });
 
   it('AppGroupLayout dispatches getUnreadMessagesCount before requireOnboardedUser resolves and skips DB on auth redirect', async () => {
-    let resolveOnboarded!: (value: { user: typeof BASE_USER; profile: typeof BASE_PROFILE }) => void;
+    let resolveOnboarded!: (value: {
+      user: typeof BASE_USER;
+      profile: typeof BASE_PROFILE;
+    }) => void;
     const onboardedPromise = new Promise<{ user: typeof BASE_USER; profile: typeof BASE_PROFILE }>(
       (resolve) => {
         resolveOnboarded = resolve;
@@ -163,9 +166,7 @@ describe('1-RTT parallel route loading across (app) and /schedule/setup', () => 
         const zoneId = await filter?.anchorZoneIdPromise;
         return {
           items: [],
-          anchorZone: zoneId
-            ? { id: zoneId, label: 'Zone', lat: 21, lng: 105 }
-            : null,
+          anchorZone: zoneId ? { id: zoneId, label: 'Zone', lat: 21, lng: 105 } : null,
           dedupeStats: { expiredHiddenCount: 0, mergedDuplicatesCount: 0 },
           busySchedule: { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] },
           syncedAt: '2026-04-15T10:00:00.000Z',
@@ -191,7 +192,10 @@ describe('1-RTT parallel route loading across (app) and /schedule/setup', () => 
   });
 
   it('MessagesPage calls getMessagesPageData in parallel with requireOnboardedUser and never calls getCommunityFeed', async () => {
-    let resolveOnboarded!: (value: { user: typeof BASE_USER; profile: typeof BASE_PROFILE }) => void;
+    let resolveOnboarded!: (value: {
+      user: typeof BASE_USER;
+      profile: typeof BASE_PROFILE;
+    }) => void;
     const onboardedPromise = new Promise<{ user: typeof BASE_USER; profile: typeof BASE_PROFILE }>(
       (resolve) => {
         resolveOnboarded = resolve;
@@ -219,7 +223,10 @@ describe('1-RTT parallel route loading across (app) and /schedule/setup', () => 
   });
 
   it('JobApplyPage calls slim getJobApplyDataById in parallel with requireOnboardedUser and never calls getJobDetailById', async () => {
-    let resolveOnboarded!: (value: { user: typeof BASE_USER; profile: typeof BASE_PROFILE }) => void;
+    let resolveOnboarded!: (value: {
+      user: typeof BASE_USER;
+      profile: typeof BASE_PROFILE;
+    }) => void;
     const onboardedPromise = new Promise<{ user: typeof BASE_USER; profile: typeof BASE_PROFILE }>(
       (resolve) => {
         resolveOnboarded = resolve;
@@ -231,7 +238,12 @@ describe('1-RTT parallel route loading across (app) and /schedule/setup', () => 
       job: { id: JOB_ID },
       company: { id: 'c1' },
       shifts: [],
-      scheduleMatch: { isMatch: true, matchPercent: 100, matchingShifts: [], conflictingShifts: [] },
+      scheduleMatch: {
+        isMatch: true,
+        matchPercent: 100,
+        matchingShifts: [],
+        conflictingShifts: [],
+      },
       existingApplication: null,
     });
 

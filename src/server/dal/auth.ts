@@ -167,11 +167,7 @@ export async function getOrCreateProfile(authUser: SessionAuthUser): Promise<Stu
       })
       .onConflictDoNothing();
 
-    const [created] = await db
-      .select()
-      .from(profiles)
-      .where(eq(profiles.id, authUser.id))
-      .limit(1);
+    const [created] = await db.select().from(profiles).where(eq(profiles.id, authUser.id)).limit(1);
     if (!created) {
       throw new Error(`Unable to load or create profile for user ${authUser.id}`);
     }

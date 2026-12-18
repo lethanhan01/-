@@ -47,7 +47,11 @@ function isNonTransientControlError(error: unknown): boolean {
 export function isTransientDbError(error: unknown): boolean {
   let current: unknown = error;
 
-  for (let depth = 0; depth <= MAX_CAUSE_DEPTH && current !== null && current !== undefined; depth += 1) {
+  for (
+    let depth = 0;
+    depth <= MAX_CAUSE_DEPTH && current !== null && current !== undefined;
+    depth += 1
+  ) {
     if (isNonTransientControlError(current)) {
       return false;
     }
