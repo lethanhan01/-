@@ -39,10 +39,12 @@ vi.mock('@/lib/env', () => ({
 }));
 
 const mockGetUser = vi.fn();
+const mockGetClaims = vi.fn();
 vi.mock('@/server/supabase/server', () => ({
   createSupabaseServerClient: vi.fn(async () => ({
     auth: {
       getUser: mockGetUser,
+      getClaims: mockGetClaims,
     },
   })),
 }));
@@ -54,6 +56,7 @@ vi.mock('@/server/db', () => ({
 
 import { getExistingApplicationForJob, getUserApplications } from './applications';
 import {
+  getLiveSessionUser,
   getOrCreateProfile,
   getSessionUser,
   isVerifiedStudentEmail,
@@ -226,15 +229,84 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
     expect(profile.reputationPoints).toBe(40);
   });
 
-  it('throws UnauthorizedError in throw mode and redirects to /login in redirect mode', async () => {
-    mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
+  it('parses JWT claims via getClaims() in getSessionUser without calling getUser()', async () => {
+    mockGetClaims.mockResolvedValueOnce({
+      data: {
+        claims: {
+          sub: USER_A,
+          email: '  MinhAnh@HUST.EDU.VN ',
+          user_metadata: { full_name: 'Minh Anh', email_verified: true },
+        },
+      },
+      error: null,
+    });
 
-    await expect(requireAuth({ mode: 'throw' })).rejects.toBeInstanceOf(UnauthorizedError);
-    await expect(requireAuth()).rejects.toThrow('NEXT_REDIRECT:/login');
-    expect(mockRedirect).toHaveBeenCalledWith('/login');
+    const user = await getSessionUser();
+    expect(user).toEqual({
+      id: USER_A,
+      email: 'minhanh@hust.edu.vn',
+      emailConfirmedAt: 'verified',
+      userMetadata: { full_name: 'Minh Anh', email_verified: true },
+    });
+    expect(mockGetClaims).toHaveBeenCalledTimes(1);
+    expect(mockGetUser).not.toHaveBeenCalled();
+
+    mockGetClaims.mockResolvedValueOnce({
+      data: { claims: { sub: '   ', email: 'bad@hust.edu.vn' } },
+      error: null,
+    });
+    await expect(getSessionUser()).resolves.toBeNull();
+
+    mockGetClaims.mockResolvedValueOnce({
+      data: null,
+      error: new Error('invalid token'),
+    });
+    await expect(getSessionUser()).resolves.toBeNull();
   });
 
-  it('enforces scheduleSetupCompleted in requireOnboardedUser', async () => {
+  it('uses getUser() live check in getLiveSessionUser and throw mode, and getClaims() in redirect mode or verification=claims', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
+    mockGetClaims.mockResolvedValue({ data: null, error: null });
+
+    await expect(getLiveSessionUser()).resolves.toBeNull();
+    expect(mockGetUser).toHaveBeenCalledTimes(1);
+    expect(mockGetClaims).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
+    mockGetClaims.mockResolvedValue({ data: null, error: null });
+
+    await expect(requireAuth({ mode: 'throw' })).rejects.toBeInstanceOf(UnauthorizedError);
+    expect(mockGetUser).toHaveBeenCalledTimes(1);
+    expect(mockGetClaims).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    mockGetClaims.mockResolvedValue({ data: null, error: null });
+
+    await expect(requireAuth()).rejects.toThrow('NEXT_REDIRECT:/login');
+    expect(mockRedirect).toHaveBeenCalledWith('/login');
+    expect(mockGetClaims).toHaveBeenCalledTimes(1);
+    expect(mockGetUser).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    mockGetClaims.mockResolvedValue({
+      data: {
+        claims: {
+          sub: USER_A,
+          email: 'minhanh@hust.edu.vn',
+          user_metadata: { email_verified: true },
+        },
+      },
+      error: null,
+    });
+
+    const claimsAuthUser = await requireAuth({ mode: 'throw', verification: 'claims' });
+    expect(claimsAuthUser.id).toBe(USER_A);
+    expect(mockGetClaims).toHaveBeenCalledTimes(1);
+    expect(mockGetUser).not.toHaveBeenCalled();
+  });
+
+  it('enforces scheduleSetupCompleted in requireOnboardedUser with live throw, claims throw, and claims redirect paths', async () => {
     mockGetUser.mockResolvedValue({
       data: {
         user: {
@@ -242,6 +314,16 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
           email: 'minhanh@hust.edu.vn',
           email_confirmed_at: '2026-04-15T10:00:00Z',
           user_metadata: {},
+        },
+      },
+      error: null,
+    });
+    mockGetClaims.mockResolvedValue({
+      data: {
+        claims: {
+          sub: USER_A,
+          email: 'minhanh@hust.edu.vn',
+          user_metadata: { email_verified: true },
         },
       },
       error: null,
@@ -273,8 +355,51 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
       name: 'ForbiddenError',
       message: 'SCHEDULE_SETUP_REQUIRED',
     });
+    expect(mockGetUser).toHaveBeenCalledTimes(1);
+    expect(mockGetClaims).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    mockGetClaims.mockResolvedValue({
+      data: {
+        claims: {
+          sub: USER_A,
+          email: 'minhanh@hust.edu.vn',
+          user_metadata: { email_verified: true },
+        },
+      },
+      error: null,
+    });
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({ from: vi.fn(() => makeSelectChain([unboardedRow])) })),
+    });
+
+    await expect(
+      requireOnboardedUser({ mode: 'throw', verification: 'claims' })
+    ).rejects.toMatchObject({
+      name: 'ForbiddenError',
+      message: 'SCHEDULE_SETUP_REQUIRED',
+    });
+    expect(mockGetClaims).toHaveBeenCalledTimes(1);
+    expect(mockGetUser).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    mockGetClaims.mockResolvedValue({
+      data: {
+        claims: {
+          sub: USER_A,
+          email: 'minhanh@hust.edu.vn',
+          user_metadata: { email_verified: true },
+        },
+      },
+      error: null,
+    });
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({ from: vi.fn(() => makeSelectChain([unboardedRow])) })),
+    });
 
     await expect(requireOnboardedUser()).rejects.toThrow('NEXT_REDIRECT:/schedule/setup');
+    expect(mockGetClaims).toHaveBeenCalledTimes(1);
+    expect(mockGetUser).not.toHaveBeenCalled();
   });
 });
 
@@ -1293,6 +1418,7 @@ describe('DAL applications & profile guards', () => {
 
   it('requireOnboardedUser throws UnauthorizedError or redirects to /login when unauthenticated', async () => {
     mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
+    mockGetClaims.mockResolvedValue({ data: null, error: null });
 
     await expect(requireOnboardedUser({ mode: 'throw' })).rejects.toBeInstanceOf(UnauthorizedError);
     await expect(requireOnboardedUser({ mode: 'redirect' })).rejects.toThrow(

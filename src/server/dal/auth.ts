@@ -62,6 +62,37 @@ export const getSessionUser = cache(async (): Promise<SessionAuthUser | null> =>
 
   try {
     const supabase = await createSupabaseServerClient();
+    const { data, error } = await supabase.auth.getClaims();
+    const claims = data?.claims;
+    if (error || !claims || typeof claims.sub !== 'string' || !claims.sub.trim()) {
+      return null;
+    }
+
+    const email = typeof claims.email === 'string' ? claims.email.trim().toLowerCase() : '';
+    const userMetadata =
+      claims.user_metadata && typeof claims.user_metadata === 'object'
+        ? (claims.user_metadata as Record<string, unknown>)
+        : {};
+    const emailConfirmedAt = userMetadata.email_verified === true ? 'verified' : null;
+
+    return {
+      id: claims.sub.trim(),
+      email,
+      emailConfirmedAt,
+      userMetadata,
+    };
+  } catch {
+    return null;
+  }
+});
+
+export const getLiveSessionUser = cache(async (): Promise<SessionAuthUser | null> => {
+  if (!isSupabaseConfigured()) {
+    return null;
+  }
+
+  try {
+    const supabase = await createSupabaseServerClient();
     const { data, error } = await supabase.auth.getUser();
     if (error || !data.user) {
       return null;
@@ -161,11 +192,17 @@ export const getCurrentProfile = cache(
   }
 );
 
-export async function requireAuth(opts?: {
+export type AuthVerificationMode = 'claims' | 'live';
+
+export interface RequireAuthOptions {
   mode?: 'redirect' | 'throw';
-}): Promise<SessionAuthUser> {
+  verification?: AuthVerificationMode;
+}
+
+export async function requireAuth(opts?: RequireAuthOptions): Promise<SessionAuthUser> {
   const mode = opts?.mode ?? 'redirect';
-  const user = await getSessionUser();
+  const verification = opts?.verification ?? (mode === 'throw' ? 'live' : 'claims');
+  const user = verification === 'live' ? await getLiveSessionUser() : await getSessionUser();
 
   if (!user) {
     if (mode === 'throw') {
@@ -177,11 +214,19 @@ export async function requireAuth(opts?: {
   return user;
 }
 
-export async function requireOnboardedUser(opts?: {
-  mode?: 'redirect' | 'throw';
-}): Promise<{ user: SessionAuthUser; profile: StudentProfile }> {
+export async function requireOnboardedUser(
+  opts?: RequireAuthOptions
+): Promise<{ user: SessionAuthUser; profile: StudentProfile }> {
   const mode = opts?.mode ?? 'redirect';
-  const current = await getCurrentProfile();
+  const verification = opts?.verification ?? (mode === 'throw' ? 'live' : 'claims');
+
+  let current: { user: SessionAuthUser; profile: StudentProfile } | null;
+  if (verification === 'live') {
+    const liveUser = await getLiveSessionUser();
+    current = liveUser ? { user: liveUser, profile: await getOrCreateProfile(liveUser) } : null;
+  } else {
+    current = await getCurrentProfile();
+  }
 
   if (!current) {
     if (mode === 'throw') {
