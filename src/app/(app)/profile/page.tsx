@@ -1,5 +1,5 @@
 import { ProfileScheduleView, type ProfileTab } from '@/features/profile/ProfileScheduleView';
-import { requireOnboardedUser } from '@/server/dal/auth';
+import { requireAuth, requireOnboardedUser } from '@/server/dal/auth';
 import { getBusyScheduleByUserId, getUserActivityHistory } from '@/server/dal/profile';
 
 interface ProfilePageProps {
@@ -14,9 +14,9 @@ function resolveInitialTab(rawTab: string | undefined): ProfileTab {
 }
 
 export default async function ProfilePage({ searchParams }: Readonly<ProfilePageProps>) {
-  const { user, profile } = await requireOnboardedUser({ mode: 'redirect' });
-  const [params, initialBusySchedule, { applications, myPosts }] = await Promise.all([
-    searchParams,
+  const [params, user] = await Promise.all([searchParams, requireAuth({ mode: 'redirect' })]);
+  const [{ profile }, initialBusySchedule, { applications, myPosts }] = await Promise.all([
+    requireOnboardedUser({ mode: 'redirect' }),
     getBusyScheduleByUserId(user.id),
     getUserActivityHistory(user.id),
   ]);

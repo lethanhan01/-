@@ -1,6 +1,6 @@
 import { type NextRequest, NextResponse } from 'next/server';
 import { jobsFilterQuerySchema } from '@/domain/schemas';
-import { requireOnboardedUser } from '@/server/dal/auth';
+import { requireAuth, requireOnboardedUser } from '@/server/dal/auth';
 import { ForbiddenError, UnauthorizedError } from '@/server/dal/errors';
 import { getFilteredJobsForUser, type JobsFilterInput } from '@/server/dal/jobs';
 
@@ -15,14 +15,11 @@ function getOptionalSearchParam(searchParams: URLSearchParams, key: string): str
 export async function GET(request: NextRequest) {
   let userId: string;
   try {
-    const session = await requireOnboardedUser({ mode: 'throw' });
-    userId = session.user.id;
+    const user = await requireAuth({ mode: 'throw', verification: 'claims' });
+    userId = user.id;
   } catch (error) {
     if (error instanceof UnauthorizedError) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    if (error instanceof ForbiddenError) {
-      return NextResponse.json({ error: error.message || 'Forbidden' }, { status: 403 });
     }
     return NextResponse.json({ error: 'Authentication failed' }, { status: 500 });
   }
@@ -52,9 +49,17 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  const onboardedPromise = requireOnboardedUser({ mode: 'throw', verification: 'claims' });
   const filter: JobsFilterInput = {
     ...(parsedQuery.data.q !== undefined ? { search: parsedQuery.data.q } : {}),
-    ...(parsedQuery.data.zoneId !== undefined ? { zoneId: parsedQuery.data.zoneId } : {}),
+    ...(parsedQuery.data.zoneId !== undefined
+      ? { zoneId: parsedQuery.data.zoneId }
+      : {
+          anchorZoneIdPromise: onboardedPromise.then(
+            ({ profile }) => profile.anchorZoneId ?? null,
+            () => null
+          ),
+        }),
     ...(parsedQuery.data.lat !== undefined && parsedQuery.data.lng !== undefined
       ? { origin: { lat: parsedQuery.data.lat, lng: parsedQuery.data.lng } }
       : {}),
@@ -69,7 +74,10 @@ export async function GET(request: NextRequest) {
   };
 
   try {
-    const result = await getFilteredJobsForUser(userId, filter);
+    const [, result] = await Promise.all([
+      onboardedPromise,
+      getFilteredJobsForUser(userId, filter),
+    ]);
     return NextResponse.json(
       {
         items: result.items,
@@ -79,7 +87,13 @@ export async function GET(request: NextRequest) {
       },
       { status: 200 }
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (error instanceof ForbiddenError) {
+      return NextResponse.json({ error: error.message || 'Forbidden' }, { status: 403 });
+    }
     return NextResponse.json({ error: 'Failed to load filtered jobs' }, { status: 500 });
   }
 }

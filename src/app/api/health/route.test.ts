@@ -16,7 +16,7 @@ describe('GET /api/health', () => {
   const originalDatabaseUrl = process.env.DATABASE_URL;
 
   afterEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     if (originalDatabaseUrl === undefined) {
       delete process.env.DATABASE_URL;
     } else {
@@ -43,6 +43,19 @@ describe('GET /api/health', () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ ok: true, db: 'connected' });
     expect(mockExecute).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers with 200 { ok: true, db: "connected" } after a transient 57014 error on retry', async () => {
+    process.env.DATABASE_URL = 'postgresql://user:pass@localhost:5432/postgres';
+    mockExecute
+      .mockRejectedValueOnce(new Error('Failed query', { cause: { code: '57014' } }))
+      .mockResolvedValueOnce([{ '?column?': 1 }]);
+
+    const response = await GET();
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ ok: true, db: 'connected' });
+    expect(mockExecute).toHaveBeenCalledTimes(2);
   });
 
   it('returns 503 { ok: false, db: "error" } when DB check throws', async () => {

@@ -90,16 +90,20 @@ describe('src/server/supabase/proxy (updateSession)', () => {
     await expect(response.json()).resolves.toEqual({ error: 'Unauthorized' });
   });
 
-  it('allows public routes (/api/health and /login) through without session', async () => {
+  it('bypasses Supabase auth completely for /api/health while still running updateSession on /login', async () => {
     mockGetClaims.mockResolvedValue({ data: null, error: null });
 
     const healthResponse = await updateSession(new NextRequest('http://localhost:3000/api/health'));
     expect(healthResponse.status).toBe(200);
     expect(healthResponse.headers.get('location')).toBeNull();
+    expect(mockCreateServerClient).not.toHaveBeenCalled();
+    expect(mockGetClaims).not.toHaveBeenCalled();
 
     const loginResponse = await updateSession(new NextRequest('http://localhost:3000/login'));
     expect(loginResponse.status).toBe(200);
     expect(loginResponse.headers.get('location')).toBeNull();
+    expect(mockCreateServerClient).toHaveBeenCalledTimes(1);
+    expect(mockGetClaims).toHaveBeenCalledTimes(1);
   });
 
   it('passes through protected routes when getClaims returns authenticated claims', async () => {

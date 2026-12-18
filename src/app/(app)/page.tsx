@@ -1,6 +1,6 @@
 import { uuidSchema } from '@/domain/schemas';
 import { JobsMapView } from '@/features/jobs/JobsMapView';
-import { requireOnboardedUser } from '@/server/dal/auth';
+import { requireAuth, requireOnboardedUser } from '@/server/dal/auth';
 import { getFilteredJobsForUser } from '@/server/dal/jobs';
 
 interface JobsMapPageProps {
@@ -8,18 +8,30 @@ interface JobsMapPageProps {
 }
 
 export default async function JobsMapPage({ searchParams }: Readonly<JobsMapPageProps>) {
-  const resolvedSearchParams = await searchParams;
+  const [resolvedSearchParams, user] = await Promise.all([
+    searchParams,
+    requireAuth({ mode: 'redirect' }),
+  ]);
+
   const rawHighlightJobId = Array.isArray(resolvedSearchParams.highlightJobId)
     ? resolvedSearchParams.highlightJobId[0]
     : resolvedSearchParams.highlightJobId;
   const parsedHighlight = rawHighlightJobId ? uuidSchema.safeParse(rawHighlightJobId) : null;
   const highlightJobId = parsedHighlight?.success ? parsedHighlight.data : undefined;
 
-  const { user, profile } = await requireOnboardedUser({ mode: 'redirect' });
-  const { items, anchorZone, dedupeStats, syncedAt } = await getFilteredJobsForUser(user.id, {
-    radiusKm: 10,
-    ...(profile.anchorZoneId ? { zoneId: profile.anchorZoneId } : {}),
-  });
+  const onboardedPromise = requireOnboardedUser({ mode: 'redirect' });
+  const anchorZoneIdPromise = onboardedPromise.then(
+    ({ profile }) => profile.anchorZoneId ?? null,
+    () => null
+  );
+
+  const [, { items, anchorZone, dedupeStats, syncedAt }] = await Promise.all([
+    onboardedPromise,
+    getFilteredJobsForUser(user.id, {
+      radiusKm: 10,
+      anchorZoneIdPromise,
+    }),
+  ]);
 
   return (
     <JobsMapView

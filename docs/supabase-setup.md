@@ -53,7 +53,7 @@ Vào nút **Connect** (trên thanh topbar Supabase Dashboard) -> tab **Connectio
 
 1. **`DATABASE_URL` — Transaction Pooler (Port `6543`)**:
    - Dùng cho **Next.js Serverless runtime** ([`src/server/db/index.ts`](../src/server/db/index.ts)).
-   - Client `postgres.js` đã cấu hình `prepare: false` để tương thích tuyệt đối với Supabase Transaction Pooler (`pgbouncer=true`) và tránh cạn kiệt kết nối trên Vercel Serverless Functions.
+   - Client `pg` (`node-postgres` qua `drizzle-orm/node-postgres`, `pg.Pool` với `max: 10`) chạy unnamed parameterized queries trong 1 RTT, tương thích tuyệt đối với Supabase Transaction Pooler (port `6543`), tự động loại bỏ tham số `?pgbouncer=true` của Prisma và tránh cạn kiệt kết nối trên Vercel Serverless Functions.
 2. **`DIRECT_URL` — Direct Connection hoặc Session Pooler (Port `5432`)**:
    - Dùng cho **CLI migrations (`drizzle-kit migrate`)** và **seed (`yarn db:seed`)** ([`drizzle.config.ts`](../drizzle.config.ts), [`src/server/db/cliClient.ts`](../src/server/db/cliClient.ts)).
    - Port `5432` hỗ trợ đầy đủ transaction DDL dài và prepared statements cho Drizzle CLI. Nếu mạng local không hỗ trợ IPv6 (Direct Connection), chọn **Session Pooler** ở port `5432`.

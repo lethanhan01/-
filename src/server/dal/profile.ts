@@ -10,6 +10,7 @@ import type {
   StudentAnchorZone,
 } from '@/domain/types';
 import { getDb } from '@/server/db';
+import { withDbRetry } from '@/server/db/retry';
 import { anchorZones, studentBusyBlocks } from '@/server/db/schema';
 import { getUserApplications } from './applications';
 import { getCommunityPostsByAuthorId } from './community';
@@ -20,14 +21,16 @@ export async function getBusyScheduleByUserId(userId: string): Promise<BusySched
   }
 
   const db = getDb();
-  const rows = await db
-    .select({
-      weekday: studentBusyBlocks.weekday,
-      startMinute: studentBusyBlocks.startMinute,
-      endMinute: studentBusyBlocks.endMinute,
-    })
-    .from(studentBusyBlocks)
-    .where(eq(studentBusyBlocks.profileId, userId));
+  const rows = await withDbRetry(() =>
+    db
+      .select({
+        weekday: studentBusyBlocks.weekday,
+        startMinute: studentBusyBlocks.startMinute,
+        endMinute: studentBusyBlocks.endMinute,
+      })
+      .from(studentBusyBlocks)
+      .where(eq(studentBusyBlocks.profileId, userId))
+  );
 
   return blocksToBusyMap(rows);
 }
@@ -50,7 +53,9 @@ export async function getUserActivityHistory(userId: string): Promise<{
 
 export async function getAnchorZones(): Promise<StudentAnchorZone[]> {
   const db = getDb();
-  const rows = await db.select().from(anchorZones).orderBy(asc(anchorZones.label));
+  const rows = await withDbRetry(() =>
+    db.select().from(anchorZones).orderBy(asc(anchorZones.label))
+  );
 
   return rows.map((row) => ({
     id: row.id,

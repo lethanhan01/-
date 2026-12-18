@@ -1,6 +1,6 @@
 import { type NextRequest, NextResponse } from 'next/server';
 import { uuidSchema } from '@/domain/schemas';
-import { requireOnboardedUser } from '@/server/dal/auth';
+import { requireAuth, requireOnboardedUser } from '@/server/dal/auth';
 import { ForbiddenError, NotFoundError, UnauthorizedError } from '@/server/dal/errors';
 import { getThreadMessagesForUser } from '@/server/dal/messages';
 
@@ -10,18 +10,18 @@ export async function GET(
   request: NextRequest,
   context: { params: Promise<{ threadId: string }> }
 ) {
-  const { threadId } = await context.params;
-
   let userId: string;
+  let threadId: string;
   try {
-    const session = await requireOnboardedUser({ mode: 'throw' });
-    userId = session.user.id;
+    const [resolvedParams, user] = await Promise.all([
+      context.params,
+      requireAuth({ mode: 'throw', verification: 'claims' }),
+    ]);
+    threadId = resolvedParams.threadId;
+    userId = user.id;
   } catch (error) {
     if (error instanceof UnauthorizedError) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    if (error instanceof ForbiddenError) {
-      return NextResponse.json({ error: error.message || 'Forbidden' }, { status: 403 });
     }
     return NextResponse.json({ error: 'Authentication failed' }, { status: 500 });
   }
@@ -42,11 +42,17 @@ export async function GET(
   }
 
   try {
-    const messages = await getThreadMessagesForUser(userId, parsedThreadId.data, afterIso);
+    const [, messages] = await Promise.all([
+      requireOnboardedUser({ mode: 'throw', verification: 'claims' }),
+      getThreadMessagesForUser(userId, parsedThreadId.data, afterIso),
+    ]);
     return NextResponse.json({ messages }, { status: 200 });
   } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     if (error instanceof ForbiddenError) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      return NextResponse.json({ error: error.message || 'Forbidden' }, { status: 403 });
     }
     if (error instanceof NotFoundError) {
       return NextResponse.json({ error: 'Thread not found' }, { status: 404 });

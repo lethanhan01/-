@@ -11,6 +11,7 @@ import type {
   StudentAnchorZone,
 } from '@/domain/types';
 import { type AppDatabase, getDb } from '@/server/db';
+import { withDbRetry } from '@/server/db/retry';
 import {
   anchorZones,
   communityPosts,
@@ -73,10 +74,49 @@ export function mapCompanyRow(row: CompanyRow, photos: CompanyPhotoRow[]): Compa
 }
 
 export async function loadCompaniesWithPhotos(db: AppDatabase = getDb()): Promise<Company[]> {
-  const [companyRows, photoRows] = await Promise.all([
-    db.select().from(companies).orderBy(asc(companies.name)),
-    db.select().from(companyPhotos).orderBy(asc(companyPhotos.sortOrder)),
-  ]);
+  const [companyRows, photoRows] = await withDbRetry(() =>
+    Promise.all([
+      db.select().from(companies).orderBy(asc(companies.name)),
+      db.select().from(companyPhotos).orderBy(asc(companyPhotos.sortOrder)),
+    ])
+  );
+
+  const photosByCompanyId = new Map<string, CompanyPhotoRow[]>();
+  for (const photo of photoRows) {
+    const list = photosByCompanyId.get(photo.companyId);
+    if (list) {
+      list.push(photo);
+    } else {
+      photosByCompanyId.set(photo.companyId, [photo]);
+    }
+  }
+
+  return companyRows.map((row) => mapCompanyRow(row, photosByCompanyId.get(row.id) ?? []));
+}
+
+export async function loadCompaniesWithPhotosByIds(
+  companyIds: readonly string[],
+  db: AppDatabase = getDb()
+): Promise<Company[]> {
+  const validIds = Array.from(new Set(companyIds.filter((id) => uuidSchema.safeParse(id).success)));
+  if (validIds.length === 0) {
+    return [];
+  }
+
+  const [companyRows, photoRows] = await withDbRetry(() =>
+    Promise.all([
+      db
+        .select()
+        .from(companies)
+        .where(inArray(companies.id, validIds))
+        .orderBy(asc(companies.name)),
+      db
+        .select()
+        .from(companyPhotos)
+        .where(inArray(companyPhotos.companyId, validIds))
+        .orderBy(asc(companyPhotos.sortOrder)),
+    ])
+  );
 
   const photosByCompanyId = new Map<string, CompanyPhotoRow[]>();
   for (const photo of photoRows) {
@@ -126,19 +166,21 @@ async function queryHydratedCommunityPosts(
 ): Promise<CommunityPost[]> {
   const db = getDb();
 
-  const baseQuery = db
-    .select({
-      post: communityPosts,
-      authorName: profiles.fullName,
-      authorUniversity: profiles.university,
-      authorReputationPoints: profiles.reputationPoints,
-    })
-    .from(communityPosts)
-    .leftJoin(profiles, eq(communityPosts.authorId, profiles.id));
+  const postRows: PostWithAuthorRow[] = await withDbRetry(() => {
+    const baseQuery = db
+      .select({
+        post: communityPosts,
+        authorName: profiles.fullName,
+        authorUniversity: profiles.university,
+        authorReputationPoints: profiles.reputationPoints,
+      })
+      .from(communityPosts)
+      .leftJoin(profiles, eq(communityPosts.authorId, profiles.id));
 
-  const postRows: PostWithAuthorRow[] = whereClause
-    ? await baseQuery.where(whereClause).orderBy(desc(communityPosts.createdAt))
-    : await baseQuery.orderBy(desc(communityPosts.createdAt));
+    return whereClause
+      ? baseQuery.where(whereClause).orderBy(desc(communityPosts.createdAt))
+      : baseQuery.orderBy(desc(communityPosts.createdAt));
+  });
 
   if (postRows.length === 0) {
     return [];
@@ -147,32 +189,34 @@ async function queryHydratedCommunityPosts(
   const postIds = postRows.map((item) => item.post.id);
   const validViewerId = uuidSchema.safeParse(viewerUserId).success ? viewerUserId : null;
 
-  const [commentRows, voteRows] = await Promise.all([
-    db
-      .select({
-        id: postComments.id,
-        postId: postComments.postId,
-        content: postComments.content,
-        createdAt: postComments.createdAt,
-        authorName: profiles.fullName,
-        authorUniversity: profiles.university,
-      })
-      .from(postComments)
-      .leftJoin(profiles, eq(postComments.authorId, profiles.id))
-      .where(inArray(postComments.postId, postIds))
-      .orderBy(asc(postComments.createdAt)),
-    validViewerId
-      ? db
-          .select({ postId: postHelpfulVotes.postId })
-          .from(postHelpfulVotes)
-          .where(
-            and(
-              eq(postHelpfulVotes.userId, validViewerId),
-              inArray(postHelpfulVotes.postId, postIds)
+  const [commentRows, voteRows] = await withDbRetry(() =>
+    Promise.all([
+      db
+        .select({
+          id: postComments.id,
+          postId: postComments.postId,
+          content: postComments.content,
+          createdAt: postComments.createdAt,
+          authorName: profiles.fullName,
+          authorUniversity: profiles.university,
+        })
+        .from(postComments)
+        .leftJoin(profiles, eq(postComments.authorId, profiles.id))
+        .where(inArray(postComments.postId, postIds))
+        .orderBy(asc(postComments.createdAt)),
+      validViewerId
+        ? db
+            .select({ postId: postHelpfulVotes.postId })
+            .from(postHelpfulVotes)
+            .where(
+              and(
+                eq(postHelpfulVotes.userId, validViewerId),
+                inArray(postHelpfulVotes.postId, postIds)
+              )
             )
-          )
-      : Promise.resolve([]),
-  ]);
+        : Promise.resolve([]),
+    ])
+  );
 
   const commentsByPostId = new Map<string, PostComment[]>();
   for (const comment of commentRows as CommentWithAuthorRow[]) {
@@ -235,6 +279,17 @@ export async function getCommunityPostsByCompanyId(
   return queryHydratedCommunityPosts(viewerUserId, eq(communityPosts.companyId, companyId));
 }
 
+export async function getCommunityPostsByIds(
+  viewerUserId: string,
+  postIds: readonly string[]
+): Promise<CommunityPost[]> {
+  const validIds = Array.from(new Set(postIds.filter((id) => uuidSchema.safeParse(id).success)));
+  if (validIds.length === 0) {
+    return [];
+  }
+  return queryHydratedCommunityPosts(viewerUserId, inArray(communityPosts.id, validIds));
+}
+
 export async function getCommunityFeed(
   userId: string,
   opts?: { companyId?: string }
@@ -256,16 +311,18 @@ export async function getCommunityFeed(
       validCompanyId ? eq(communityPosts.companyId, validCompanyId) : undefined
     ),
     loadCompaniesWithPhotos(db),
-    db
-      .select({
-        id: jobListings.id,
-        companyId: jobListings.companyId,
-        updatedAt: jobListings.updatedAt,
-      })
-      .from(jobListings)
-      .where(gt(jobListings.expiresAt, now))
-      .orderBy(desc(jobListings.updatedAt)),
-    db.select().from(anchorZones).orderBy(asc(anchorZones.label)),
+    withDbRetry(() =>
+      db
+        .select({
+          id: jobListings.id,
+          companyId: jobListings.companyId,
+          updatedAt: jobListings.updatedAt,
+        })
+        .from(jobListings)
+        .where(gt(jobListings.expiresAt, now))
+        .orderBy(desc(jobListings.updatedAt))
+    ),
+    withDbRetry(() => db.select().from(anchorZones).orderBy(asc(anchorZones.label))),
   ]);
 
   const jobIdByCompanyId: Record<string, string> = {};

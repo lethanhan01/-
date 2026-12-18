@@ -1,6 +1,6 @@
 import { uuidSchema } from '@/domain/schemas';
 import { CommunityFeedView } from '@/features/community/CommunityFeedView';
-import { requireOnboardedUser } from '@/server/dal/auth';
+import { requireAuth, requireOnboardedUser } from '@/server/dal/auth';
 import { getCommunityFeed } from '@/server/dal/community';
 
 interface CommunityPageProps {
@@ -16,8 +16,11 @@ function parseOptionalUuid(raw: string | undefined): string | undefined {
 }
 
 export default async function CommunityPage({ searchParams }: Readonly<CommunityPageProps>) {
-  const { user, profile } = await requireOnboardedUser({ mode: 'redirect' });
-  const [params, feed] = await Promise.all([searchParams, getCommunityFeed(user.id)]);
+  const [params, user] = await Promise.all([searchParams, requireAuth({ mode: 'redirect' })]);
+  const [{ profile }, feed] = await Promise.all([
+    requireOnboardedUser({ mode: 'redirect' }),
+    getCommunityFeed(user.id),
+  ]);
 
   return (
     <CommunityFeedView

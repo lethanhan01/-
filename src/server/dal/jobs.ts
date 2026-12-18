@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { eq, inArray } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import {
   computeJobScheduleMatch,
   deduplicateAndFilterJobs,
@@ -23,7 +23,10 @@ import type {
   StudentAnchorZone,
 } from '@/domain/types';
 import { getDb } from '@/server/db';
+import { withDbRetry } from '@/server/db/retry';
 import {
+  companies,
+  companyPhotos,
   jobEditHistory,
   jobListings,
   jobShifts,
@@ -33,7 +36,7 @@ import {
   type JobShiftRow,
 } from '@/server/db/schema';
 import { getExistingApplicationForJob } from './applications';
-import { getCommunityPostsByCompanyId, loadCompaniesWithPhotos } from './community';
+import { getCommunityPostsByCompanyId, loadCompaniesWithPhotos, mapCompanyRow } from './community';
 import { getAnchorZones, getBusyScheduleByUserId } from './profile';
 
 export interface JobsFilterInput {
@@ -44,6 +47,7 @@ export interface JobsFilterInput {
   periods?: ShiftPeriod[];
   search?: string;
   zoneId?: string;
+  anchorZoneIdPromise?: Promise<string | null>;
   origin?: { lat: number; lng: number };
   status?: JobStatus;
 }
@@ -57,6 +61,14 @@ export interface JobDetailPayload {
   existingApplication: ApplicationRecord | null;
   allCompanies: Company[];
   anchorZones: StudentAnchorZone[];
+}
+
+export interface JobApplyPayload {
+  job: CanonicalJob;
+  company: Company;
+  shifts: JobShift[];
+  scheduleMatch: JobScheduleMatch;
+  existingApplication: ApplicationRecord | null;
 }
 
 function normalizeSearchToken(value: string): string {
@@ -108,6 +120,28 @@ function mapRawJobListing(
   };
 }
 
+function buildCanonicalJobDetail(
+  targetRow: JobListingRow,
+  siblingRows: JobListingRow[],
+  shiftRows: JobShiftRow[],
+  historyRows: JobEditHistoryRow[]
+): CanonicalJob {
+  const nowMs = Date.now();
+  const activeSiblings = siblingRows.filter((row) => {
+    const expiresMs = row.expiresAt.getTime();
+    return Number.isNaN(expiresMs) || expiresMs > nowMs || row.id === targetRow.id;
+  });
+  const canonicalGroup = activeSiblings.length > 0 ? activeSiblings : [targetRow];
+  const mergedSources = Array.from(new Set(canonicalGroup.map((row) => row.sourceName)));
+
+  const rawJob = mapRawJobListing(targetRow, shiftRows, historyRows);
+  return {
+    ...rawJob,
+    mergedSources,
+    duplicateCount: canonicalGroup.length,
+  };
+}
+
 function matchesSearchQuery(job: CanonicalJob, company: Company, rawQuery: string): boolean {
   const query = normalizeSearchToken(rawQuery);
   if (!query) {
@@ -132,32 +166,46 @@ export async function getFilteredJobsForUser(
 }> {
   const db = getDb();
   const hasValidUserId = uuidSchema.safeParse(userId).success;
+  const shouldQueryProfile = !filter?.zoneId && !filter?.anchorZoneIdPromise && hasValidUserId;
+  const safeAnchorZonePromise = filter?.anchorZoneIdPromise
+    ? filter.anchorZoneIdPromise.catch(() => null)
+    : Promise.resolve(null);
 
-  const [profileRows, zones, busySchedule, allCompanies, listingRows] = await Promise.all([
-    !filter?.zoneId && hasValidUserId
-      ? db
-          .select({ anchorZoneId: profiles.anchorZoneId })
-          .from(profiles)
-          .where(eq(profiles.id, userId))
-          .limit(1)
+  const [
+    profileRows,
+    resolvedAnchorZoneId,
+    zones,
+    busySchedule,
+    allCompanies,
+    listingRows,
+    shiftRows,
+    historyRows,
+  ] = await Promise.all([
+    shouldQueryProfile
+      ? withDbRetry(() =>
+          db
+            .select({ anchorZoneId: profiles.anchorZoneId })
+            .from(profiles)
+            .where(eq(profiles.id, userId))
+            .limit(1)
+        )
       : Promise.resolve([]),
+    safeAnchorZonePromise,
     getAnchorZones(),
     getBusyScheduleByUserId(userId),
     loadCompaniesWithPhotos(db),
-    db.select().from(jobListings),
+    withDbRetry(() => db.select().from(jobListings)),
+    withDbRetry(() => db.select().from(jobShifts)),
+    withDbRetry(() => db.select().from(jobEditHistory)),
   ]);
 
-  const listingIds = listingRows.map((row) => row.id);
-  const [shiftRows, historyRows] =
-    listingIds.length > 0
-      ? await Promise.all([
-          db.select().from(jobShifts).where(inArray(jobShifts.jobId, listingIds)),
-          db.select().from(jobEditHistory).where(inArray(jobEditHistory.jobId, listingIds)),
-        ])
-      : [[], []];
+  const listingIdSet = new Set(listingRows.map((row) => row.id));
 
   const shiftsByJobId = new Map<string, JobShiftRow[]>();
   for (const shift of shiftRows) {
+    if (!listingIdSet.has(shift.jobId)) {
+      continue;
+    }
     const existing = shiftsByJobId.get(shift.jobId);
     if (existing) {
       existing.push(shift);
@@ -168,6 +216,9 @@ export async function getFilteredJobsForUser(
 
   const historyByJobId = new Map<string, JobEditHistoryRow[]>();
   for (const entry of historyRows) {
+    if (!listingIdSet.has(entry.jobId)) {
+      continue;
+    }
     const existing = historyByJobId.get(entry.jobId);
     if (existing) {
       existing.push(entry);
@@ -186,7 +237,8 @@ export async function getFilteredJobsForUser(
     mergedDuplicatesCount,
   } = deduplicateAndFilterJobs(rawJobs);
 
-  const preferredZoneId = filter?.zoneId ?? profileRows[0]?.anchorZoneId ?? null;
+  const preferredZoneId =
+    filter?.zoneId ?? resolvedAnchorZoneId ?? profileRows[0]?.anchorZoneId ?? null;
   const anchorZone =
     (preferredZoneId ? zones.find((zone) => zone.id === preferredZoneId) : undefined) ??
     zones[0] ??
@@ -280,7 +332,9 @@ export async function getJobDetailById(
   }
 
   const db = getDb();
-  const [targetRow] = await db.select().from(jobListings).where(eq(jobListings.id, jobId)).limit(1);
+  const [targetRow] = await withDbRetry(() =>
+    db.select().from(jobListings).where(eq(jobListings.id, jobId)).limit(1)
+  );
 
   if (!targetRow) {
     return null;
@@ -296,9 +350,13 @@ export async function getJobDetailById(
     existingApplication,
     anchorZonesList,
   ] = await Promise.all([
-    db.select().from(jobListings).where(eq(jobListings.dedupeKey, targetRow.dedupeKey)),
-    db.select().from(jobShifts).where(eq(jobShifts.jobId, targetRow.id)),
-    db.select().from(jobEditHistory).where(eq(jobEditHistory.jobId, targetRow.id)),
+    withDbRetry(() =>
+      db.select().from(jobListings).where(eq(jobListings.dedupeKey, targetRow.dedupeKey))
+    ),
+    withDbRetry(() => db.select().from(jobShifts).where(eq(jobShifts.jobId, targetRow.id))),
+    withDbRetry(() =>
+      db.select().from(jobEditHistory).where(eq(jobEditHistory.jobId, targetRow.id))
+    ),
     loadCompaniesWithPhotos(db),
     getBusyScheduleByUserId(userId),
     getCommunityPostsByCompanyId(userId, targetRow.companyId),
@@ -311,21 +369,7 @@ export async function getJobDetailById(
     return null;
   }
 
-  const nowMs = Date.now();
-  const activeSiblings = siblingRows.filter((row) => {
-    const expiresMs = row.expiresAt.getTime();
-    return Number.isNaN(expiresMs) || expiresMs > nowMs || row.id === targetRow.id;
-  });
-  const canonicalGroup = activeSiblings.length > 0 ? activeSiblings : [targetRow];
-  const mergedSources = Array.from(new Set(canonicalGroup.map((row) => row.sourceName)));
-
-  const rawJob = mapRawJobListing(targetRow, shiftRows, historyRows);
-  const job: CanonicalJob = {
-    ...rawJob,
-    mergedSources,
-    duplicateCount: canonicalGroup.length,
-  };
-
+  const job = buildCanonicalJobDetail(targetRow, siblingRows, shiftRows, historyRows);
   const scheduleMatch = computeJobScheduleMatch(job.shifts, busySchedule);
 
   return {
@@ -337,5 +381,70 @@ export async function getJobDetailById(
     existingApplication,
     allCompanies,
     anchorZones: anchorZonesList,
+  };
+}
+
+export async function getJobApplyDataById(
+  userId: string,
+  jobId: string
+): Promise<JobApplyPayload | null> {
+  if (!uuidSchema.safeParse(jobId).success) {
+    return null;
+  }
+
+  const db = getDb();
+  const [targetRow] = await withDbRetry(() =>
+    db.select().from(jobListings).where(eq(jobListings.id, jobId)).limit(1)
+  );
+
+  if (!targetRow) {
+    return null;
+  }
+
+  const [
+    siblingRows,
+    shiftRows,
+    historyRows,
+    companyRows,
+    photoRows,
+    busySchedule,
+    existingApplication,
+  ] = await Promise.all([
+    withDbRetry(() =>
+      db.select().from(jobListings).where(eq(jobListings.dedupeKey, targetRow.dedupeKey))
+    ),
+    withDbRetry(() => db.select().from(jobShifts).where(eq(jobShifts.jobId, targetRow.id))),
+    withDbRetry(() =>
+      db.select().from(jobEditHistory).where(eq(jobEditHistory.jobId, targetRow.id))
+    ),
+    withDbRetry(() =>
+      db.select().from(companies).where(eq(companies.id, targetRow.companyId)).limit(1)
+    ),
+    withDbRetry(() =>
+      db
+        .select()
+        .from(companyPhotos)
+        .where(eq(companyPhotos.companyId, targetRow.companyId))
+        .orderBy(asc(companyPhotos.sortOrder))
+    ),
+    getBusyScheduleByUserId(userId),
+    getExistingApplicationForJob(userId, targetRow.id),
+  ]);
+
+  const companyRow = companyRows[0];
+  if (!companyRow) {
+    return null;
+  }
+
+  const company = mapCompanyRow(companyRow, photoRows);
+  const job = buildCanonicalJobDetail(targetRow, siblingRows, shiftRows, historyRows);
+  const scheduleMatch = computeJobScheduleMatch(job.shifts, busySchedule);
+
+  return {
+    job,
+    company,
+    shifts: job.shifts,
+    scheduleMatch,
+    existingApplication,
   };
 }

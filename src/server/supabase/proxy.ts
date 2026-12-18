@@ -33,6 +33,10 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
     return NextResponse.next({ request });
   }
 
+  if (request.nextUrl.pathname === '/api/health') {
+    return NextResponse.next({ request });
+  }
+
   let supabaseResponse = NextResponse.next({ request });
   const { supabaseUrl, supabasePublishableKey } = getPublicEnv();
 
