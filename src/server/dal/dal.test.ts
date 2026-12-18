@@ -65,7 +65,7 @@ import {
 } from './auth';
 import { getCommunityFeed, recomputeCompanyTrustScore } from './community';
 import { ForbiddenError, NotFoundError, UnauthorizedError } from './errors';
-import { getFilteredJobsForUser, getJobDetailById } from './jobs';
+import { getFilteredJobsForUser, getJobApplyDataById, getJobDetailById } from './jobs';
 import {
   canonicalizeParticipantPair,
   computeUnreadCount,
@@ -1463,5 +1463,230 @@ describe('DAL applications & profile guards', () => {
 
     expect(result.anchorZone?.id).toBe('zone-bach-khoa-hn');
     expect(queriedTables).not.toContain(profiles);
+  });
+
+  it('getFilteredJobsForUser fetches jobShifts and jobEditHistory in 1 parallel wave before jobListings resolves and ignores orphan rows', async () => {
+    const now = new Date('2026-04-15T10:00:00Z');
+    const future = new Date(Date.now() + 86_400_000);
+    const queriedTables: unknown[] = [];
+
+    let resolveListings!: (rows: unknown[]) => void;
+    const listingsPromise = new Promise<unknown[]>((resolve) => {
+      resolveListings = resolve;
+    });
+
+    const deferredChain: Record<string, unknown> = {
+      where: vi.fn(() => deferredChain),
+      orderBy: vi.fn(() => deferredChain),
+      limit: vi.fn(() => listingsPromise),
+      then: (resolve: (value: unknown[]) => unknown, reject?: (err: unknown) => unknown) =>
+        listingsPromise.then(resolve, reject),
+    };
+
+    const companyRow = {
+      id: COMPANY_1,
+      name: 'Highlands Bách Khoa',
+      category: 'F&B',
+      address: '1 Đại Cồ Việt',
+      district: 'Hai Bà Trưng',
+      lat: 21.006,
+      lng: 105.8435,
+      trustScore: 4.8,
+      reviewCount: 2,
+      mapVerified: true,
+      businessLicenseCode: '0101234567',
+      businessLicenseVerified: true,
+      warningFlag: null,
+      videoPreview: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          queriedTables.push(table);
+          if (table === jobListings) {
+            return deferredChain;
+          }
+          if (table === anchorZones) {
+            return makeSelectChain(TEST_ANCHOR_ZONES);
+          }
+          if (table === companies) {
+            return makeSelectChain([companyRow]);
+          }
+          if (table === jobShifts) {
+            return makeSelectChain([
+              {
+                id: 's-valid',
+                jobId: JOB_1,
+                label: 'Ca Tối',
+                days: ['mon'],
+                startHour: 18,
+                endHour: 22,
+                period: 'evening',
+              },
+              {
+                id: 's-orphan',
+                jobId: JOB_2,
+                label: 'Ca Orphan',
+                days: ['tue'],
+                startHour: 8,
+                endHour: 12,
+                period: 'morning',
+              },
+            ]);
+          }
+          if (table === jobEditHistory) {
+            return makeSelectChain([
+              { id: 'h-valid', jobId: JOB_1, editedAt: now, note: 'Update wage' },
+              { id: 'h-orphan', jobId: JOB_2, editedAt: now, note: 'Orphan note' },
+            ]);
+          }
+          return makeSelectChain([]);
+        }),
+      })),
+    });
+
+    const resultPromise = getFilteredJobsForUser(USER_A, {
+      radiusKm: 10,
+      anchorZoneIdPromise: Promise.resolve('zone-cau-giay-hn'),
+    });
+
+    await Promise.resolve();
+
+    expect(queriedTables).toContain(jobListings);
+    expect(queriedTables).toContain(jobShifts);
+    expect(queriedTables).toContain(jobEditHistory);
+    expect(queriedTables).not.toContain(profiles);
+
+    resolveListings([
+      {
+        id: JOB_1,
+        dedupeKey: 'highlands-barista',
+        companyId: COMPANY_1,
+        createdBy: null,
+        title: 'Barista Part-time',
+        hourlyWageVnd: 32000,
+        payCycle: 'Theo tháng',
+        description: 'Pha chế',
+        hasWrittenContract: true,
+        depositRequired: false,
+        holdIdCard: false,
+        probationNote: '',
+        sourceName: 'StudentVerified',
+        status: 'new' as const,
+        postedAt: now,
+        updatedAt: now,
+        expiresAt: future,
+      },
+    ]);
+
+    const result = await resultPromise;
+    expect(result.anchorZone?.id).toBe('zone-cau-giay-hn');
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.job.shifts.map((s) => s.id)).toEqual(['s-valid']);
+    expect(result.items[0]?.job.editHistory).toHaveLength(1);
+  });
+
+  it('getJobApplyDataById validates UUID before DB and skips community/anchorZones tables', async () => {
+    await expect(getJobApplyDataById(USER_A, 'invalid-uuid')).resolves.toBeNull();
+    expect(mockGetDb).not.toHaveBeenCalled();
+
+    const now = new Date('2026-04-15T10:00:00Z');
+    const future = new Date(Date.now() + 86_400_000);
+    const queriedTables: unknown[] = [];
+
+    const listingA = {
+      id: JOB_1,
+      dedupeKey: 'highlands-barista',
+      companyId: COMPANY_1,
+      createdBy: null,
+      title: 'Barista Part-time',
+      hourlyWageVnd: 32000,
+      payCycle: 'Theo tháng',
+      description: 'Pha chế',
+      hasWrittenContract: true,
+      depositRequired: false,
+      holdIdCard: false,
+      probationNote: '',
+      sourceName: 'StudentVerified',
+      status: 'new' as const,
+      postedAt: now,
+      updatedAt: now,
+      expiresAt: future,
+    };
+
+    let listingCalls = 0;
+    const tableRows = new Map<unknown, unknown[]>([
+      [
+        jobShifts,
+        [
+          {
+            id: 's1',
+            jobId: JOB_1,
+            label: 'Ca Tối T2',
+            days: ['mon'],
+            startHour: 18,
+            endHour: 22,
+            period: 'evening',
+          },
+        ],
+      ],
+      [jobEditHistory, []],
+      [
+        companies,
+        [
+          {
+            id: COMPANY_1,
+            name: 'Highlands Bách Khoa',
+            category: 'F&B',
+            address: '1 Đại Cồ Việt',
+            district: 'Hai Bà Trưng',
+            lat: 21.006,
+            lng: 105.8435,
+            trustScore: 4.8,
+            reviewCount: 2,
+            mapVerified: true,
+            businessLicenseCode: '0101234567',
+            businessLicenseVerified: true,
+            warningFlag: null,
+            videoPreview: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      ],
+      [companyPhotos, []],
+      [studentBusyBlocks, []],
+      [applications, []],
+    ]);
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          queriedTables.push(table);
+          if (table === jobListings) {
+            listingCalls += 1;
+            return makeSelectChain([listingA]);
+          }
+          return makeSelectChain(tableRows.get(table) ?? []);
+        }),
+      })),
+    });
+
+    const payload = await getJobApplyDataById(USER_A, JOB_1);
+
+    expect(payload).not.toBeNull();
+    expect(payload?.job.id).toBe(JOB_1);
+    expect(payload?.company.id).toBe(COMPANY_1);
+    expect(payload?.shifts).toHaveLength(1);
+    expect(payload?.scheduleMatch.matchPercent).toBe(100);
+    expect(payload?.existingApplication).toBeNull();
+    expect(listingCalls).toBe(2);
+    expect(queriedTables).not.toContain(communityPosts);
+    expect(queriedTables).not.toContain(postComments);
+    expect(queriedTables).not.toContain(postHelpfulVotes);
+    expect(queriedTables).not.toContain(anchorZones);
   });
 });
