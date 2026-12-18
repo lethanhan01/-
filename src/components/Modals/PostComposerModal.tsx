@@ -52,6 +52,7 @@ export interface PostComposerModalProps {
   companies: Company[];
   anchorZones: StudentAnchorZone[];
   prefillCompanyId?: string;
+  lockCompany?: boolean;
   initialMode?: ComposerMode;
   onCreated?: () => void;
 }
@@ -251,11 +252,13 @@ function useEvidenceUploader() {
 export function ReviewComposerForm({
   companyOptions,
   defaultCompanyId,
+  lockCompany = false,
   onClose,
   onCreated,
 }: Readonly<{
   companyOptions: CompanyOption[];
   defaultCompanyId: string;
+  lockCompany?: boolean;
   onClose: () => void;
   onCreated?: () => void;
 }>) {
@@ -358,7 +361,9 @@ export function ReviewComposerForm({
       <Stack gap="sm">
         <Select
           withAsterisk
-          searchable
+          readOnly={lockCompany}
+          searchable={!lockCompany}
+          allowDeselect={!lockCompany}
           label="Cơ sở"
           data={companyOptions}
           key={reviewForm.key('companyId')}
@@ -458,11 +463,13 @@ export function ReviewComposerForm({
 export function QaComposerForm({
   companyOptions,
   defaultCompanyId,
+  lockCompany = false,
   onClose,
   onCreated,
 }: Readonly<{
   companyOptions: CompanyOption[];
   defaultCompanyId: string;
+  lockCompany?: boolean;
   onClose: () => void;
   onCreated?: () => void;
 }>) {
@@ -547,8 +554,10 @@ export function QaComposerForm({
           ]}
         />
         <Select
-          clearable
-          searchable
+          clearable={!lockCompany}
+          readOnly={lockCompany}
+          searchable={!lockCompany}
+          allowDeselect={!lockCompany}
           label="Cơ sở (tùy chọn)"
           placeholder="Chọn cơ sở liên quan"
           data={companyOptions}
@@ -830,6 +839,7 @@ function PostComposerBody({
   companies,
   anchorZones,
   prefillCompanyId,
+  lockCompany = false,
   initialMode,
   onClose,
   onCreated,
@@ -837,6 +847,7 @@ function PostComposerBody({
   companies: Company[];
   anchorZones: StudentAnchorZone[];
   prefillCompanyId?: string;
+  lockCompany?: boolean;
   initialMode: ComposerMode;
   onClose: () => void;
   onCreated?: () => void;
@@ -863,6 +874,7 @@ function PostComposerBody({
           key={`review-${prefillKey}`}
           companyOptions={companyOptions}
           defaultCompanyId={prefillCompanyId || companies[0]?.id || ''}
+          lockCompany={lockCompany}
           onClose={onClose}
           onCreated={onCreated}
         />
@@ -873,6 +885,7 @@ function PostComposerBody({
           key={`qa-${prefillKey}`}
           companyOptions={companyOptions}
           defaultCompanyId={prefillCompanyId || ''}
+          lockCompany={lockCompany}
           onClose={onClose}
           onCreated={onCreated}
         />
@@ -899,6 +912,7 @@ export function PostComposerModal({
   companies,
   anchorZones,
   prefillCompanyId,
+  lockCompany = false,
   initialMode = 'review',
   onCreated,
 }: Readonly<PostComposerModalProps>) {
@@ -910,6 +924,7 @@ export function PostComposerModal({
           companies={companies}
           anchorZones={anchorZones}
           prefillCompanyId={prefillCompanyId}
+          lockCompany={Boolean(lockCompany && prefillCompanyId)}
           initialMode={initialMode}
           onClose={onClose}
           onCreated={onCreated}

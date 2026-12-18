@@ -837,6 +837,7 @@ export function JobDetailView({
         companies={composerCompanies}
         anchorZones={anchorZones}
         prefillCompanyId={company.id}
+        lockCompany
         initialMode="review"
       />
 
