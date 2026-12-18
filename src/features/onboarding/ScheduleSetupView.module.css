@@ -1,0 +1,25 @@
+.dayCard {
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+
+  &[data-selected] {
+    background-color: var(--mantine-color-success-light);
+    border-color: var(--mantine-color-success-filled);
+  }
+}
+
+.daySelect {
+  width: 100%;
+  text-align: left;
+  border-radius: var(--mantine-radius-sm);
+
+  @mixin hover {
+    background-color: var(--mantine-color-default-hover);
+  }
+
+  &:focus-visible {
+    outline: rem(2px) solid var(--mantine-color-success-filled);
+    outline-offset: rem(2px);
+  }
+}
