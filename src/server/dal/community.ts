@@ -74,10 +74,47 @@ export function mapCompanyRow(row: CompanyRow, photos: CompanyPhotoRow[]): Compa
 }
 
 export async function loadCompaniesWithPhotos(db: AppDatabase = getDb()): Promise<Company[]> {
-  const [companyRows, photoRows] = await Promise.all([
-    db.select().from(companies).orderBy(asc(companies.name)),
-    db.select().from(companyPhotos).orderBy(asc(companyPhotos.sortOrder)),
-  ]);
+  const [companyRows, photoRows] = await withDbRetry(() =>
+    Promise.all([
+      db.select().from(companies).orderBy(asc(companies.name)),
+      db.select().from(companyPhotos).orderBy(asc(companyPhotos.sortOrder)),
+    ])
+  );
+
+  const photosByCompanyId = new Map<string, CompanyPhotoRow[]>();
+  for (const photo of photoRows) {
+    const list = photosByCompanyId.get(photo.companyId);
+    if (list) {
+      list.push(photo);
+    } else {
+      photosByCompanyId.set(photo.companyId, [photo]);
+    }
+  }
+
+  return companyRows.map((row) => mapCompanyRow(row, photosByCompanyId.get(row.id) ?? []));
+}
+
+export async function loadCompaniesWithPhotosByIds(
+  companyIds: readonly string[],
+  db: AppDatabase = getDb()
+): Promise<Company[]> {
+  const validIds = Array.from(
+    new Set(companyIds.filter((id) => uuidSchema.safeParse(id).success))
+  );
+  if (validIds.length === 0) {
+    return [];
+  }
+
+  const [companyRows, photoRows] = await withDbRetry(() =>
+    Promise.all([
+      db.select().from(companies).where(inArray(companies.id, validIds)).orderBy(asc(companies.name)),
+      db
+        .select()
+        .from(companyPhotos)
+        .where(inArray(companyPhotos.companyId, validIds))
+        .orderBy(asc(companyPhotos.sortOrder)),
+    ])
+  );
 
   const photosByCompanyId = new Map<string, CompanyPhotoRow[]>();
   for (const photo of photoRows) {
@@ -238,6 +275,17 @@ export async function getCommunityPostsByCompanyId(
     return [];
   }
   return queryHydratedCommunityPosts(viewerUserId, eq(communityPosts.companyId, companyId));
+}
+
+export async function getCommunityPostsByIds(
+  viewerUserId: string,
+  postIds: readonly string[]
+): Promise<CommunityPost[]> {
+  const validIds = Array.from(new Set(postIds.filter((id) => uuidSchema.safeParse(id).success)));
+  if (validIds.length === 0) {
+    return [];
+  }
+  return queryHydratedCommunityPosts(viewerUserId, inArray(communityPosts.id, validIds));
 }
 
 export async function getCommunityFeed(

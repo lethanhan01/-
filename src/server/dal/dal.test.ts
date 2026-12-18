@@ -69,6 +69,7 @@ import { getFilteredJobsForUser, getJobApplyDataById, getJobDetailById } from '.
 import {
   canonicalizeParticipantPair,
   computeUnreadCount,
+  getMessagesPageData,
   getThreadMessagesForUser,
   getThreadsForUser,
   getUnreadMessagesCount,
@@ -1687,6 +1688,203 @@ describe('DAL applications & profile guards', () => {
     expect(queriedTables).not.toContain(communityPosts);
     expect(queriedTables).not.toContain(postComments);
     expect(queriedTables).not.toContain(postHelpfulVotes);
+    expect(queriedTables).not.toContain(anchorZones);
+  });
+
+  it('getMessagesPageData returns empty payload without DB for malformed userId', async () => {
+    await expect(getMessagesPageData('bad-user-id')).resolves.toEqual({
+      threads: [],
+      unreadTotal: 0,
+      contextJobIdByCompanyId: {},
+      companies: [],
+      posts: [],
+    });
+    expect(mockGetDb).not.toHaveBeenCalled();
+  });
+
+  it('getMessagesPageData skips companies, companyPhotos, and anchorZones when threads have no context IDs', async () => {
+    const t1 = new Date('2026-04-15T09:00:00Z');
+    const queriedTables: unknown[] = [];
+
+    const tableRows = new Map<unknown, unknown[]>([
+      [
+        chatThreads,
+        [
+          {
+            id: THREAD_1,
+            participantAId: USER_A,
+            participantBId: USER_B,
+            contextPostId: null,
+            contextCompanyId: null,
+            createdAt: t1,
+            updatedAt: t1,
+          },
+        ],
+      ],
+      [
+        profiles,
+        [
+          {
+            id: USER_B,
+            fullName: 'Trần Quốc Bảo',
+            university: TEST_UNIVERSITY,
+            major: 'CNTT',
+            yearLabel: 'Năm 4',
+            phone: '0987654321',
+            email: 'bao@hust.edu.vn',
+            skills: [],
+            bio: '',
+            reputationPoints: 50,
+            verifiedStudent: true,
+            scheduleSetupCompleted: true,
+            anchorZoneId: 'zone-bach-khoa-hn',
+            createdAt: t1,
+            updatedAt: t1,
+          },
+        ],
+      ],
+      [communityPosts, []],
+      [chatMessages, []],
+      [chatThreadReads, []],
+    ]);
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          queriedTables.push(table);
+          return makeSelectChain(tableRows.get(table) ?? []);
+        }),
+      })),
+    });
+
+    const data = await getMessagesPageData(USER_A);
+
+    expect(data.threads).toHaveLength(1);
+    expect(data.companies).toEqual([]);
+    expect(data.posts).toEqual([]);
+    expect(queriedTables).not.toContain(companies);
+    expect(queriedTables).not.toContain(companyPhotos);
+    expect(queriedTables).not.toContain(anchorZones);
+  });
+
+  it('getMessagesPageData fetches only thread-referenced companies and posts without querying anchorZones', async () => {
+    const t1 = new Date('2026-04-15T09:00:00Z');
+    const future = new Date(Date.now() + 86_400_000);
+    const queriedTables: unknown[] = [];
+    let communityPostQueries = 0;
+
+    const companyRow = {
+      id: COMPANY_1,
+      name: 'Highlands Bách Khoa',
+      category: 'F&B',
+      address: '1 Đại Cồ Việt',
+      district: 'Hai Bà Trưng',
+      lat: 21.006,
+      lng: 105.8435,
+      trustScore: 4.8,
+      reviewCount: 2,
+      mapVerified: true,
+      businessLicenseCode: '0101234567',
+      businessLicenseVerified: true,
+      warningFlag: null,
+      videoPreview: null,
+      createdAt: t1,
+      updatedAt: t1,
+    };
+
+    const hydratedPostRow = {
+      post: {
+        id: POST_1,
+        type: 'review' as const,
+        companyId: COMPANY_1,
+        authorId: USER_B,
+        verifiedWorker: true,
+        interviewedOnly: false,
+        title: 'Review Highlands Bách Khoa',
+        content: 'Môi trường tốt',
+        ratingSalaryTransparency: 5,
+        ratingEnvironment: 4,
+        ratingScheduleFlexibility: 5,
+        ratingBenefits: 4,
+        ratingJobQuality: 5,
+        evidenceImages: [],
+        helpfulCount: 3,
+        createdAt: t1,
+      },
+      authorName: 'Trần Quốc Bảo',
+      authorUniversity: TEST_UNIVERSITY,
+      authorReputationPoints: 80,
+    };
+
+    const tableRows = new Map<unknown, unknown[]>([
+      [
+        chatThreads,
+        [
+          {
+            id: THREAD_1,
+            participantAId: USER_A,
+            participantBId: USER_B,
+            contextPostId: POST_1,
+            contextCompanyId: COMPANY_1,
+            createdAt: t1,
+            updatedAt: t1,
+          },
+        ],
+      ],
+      [
+        profiles,
+        [
+          {
+            id: USER_B,
+            fullName: 'Trần Quốc Bảo',
+            university: TEST_UNIVERSITY,
+            major: 'CNTT',
+            yearLabel: 'Năm 4',
+            phone: '0987654321',
+            email: 'bao@hust.edu.vn',
+            skills: [],
+            bio: '',
+            reputationPoints: 80,
+            verifiedStudent: true,
+            scheduleSetupCompleted: true,
+            anchorZoneId: 'zone-bach-khoa-hn',
+            createdAt: t1,
+            updatedAt: t1,
+          },
+        ],
+      ],
+      [chatMessages, []],
+      [chatThreadReads, []],
+      [jobListings, [{ id: JOB_1, companyId: COMPANY_1, updatedAt: t1, expiresAt: future }]],
+      [companies, [companyRow]],
+      [companyPhotos, []],
+      [postComments, []],
+      [postHelpfulVotes, []],
+    ]);
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn((fields?: Record<string, unknown>) => ({
+        from: vi.fn((table: unknown) => {
+          queriedTables.push(table);
+          if (table === communityPosts) {
+            communityPostQueries += 1;
+            if (fields && 'post' in fields) {
+              return makeSelectChain([hydratedPostRow]);
+            }
+            return makeSelectChain([{ authorId: USER_B }]);
+          }
+          return makeSelectChain(tableRows.get(table) ?? []);
+        }),
+      })),
+    });
+
+    const data = await getMessagesPageData(USER_A);
+
+    expect(data.threads).toHaveLength(1);
+    expect(data.companies.map((c) => c.id)).toEqual([COMPANY_1]);
+    expect(data.posts.map((p) => p.id)).toEqual([POST_1]);
+    expect(data.contextJobIdByCompanyId[COMPANY_1]).toBe(JOB_1);
+    expect(communityPostQueries).toBe(2);
     expect(queriedTables).not.toContain(anchorZones);
   });
 });

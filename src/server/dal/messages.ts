@@ -2,7 +2,7 @@ import 'server-only';
 
 import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { uuidSchema } from '@/domain/schemas';
-import type { ChatMessage, ChatThread } from '@/domain/types';
+import type { ChatMessage, ChatThread, CommunityPost, Company } from '@/domain/types';
 import { getDb } from '@/server/db';
 import { withDbRetry } from '@/server/db/retry';
 import {
@@ -14,6 +14,7 @@ import {
   profiles,
   type ChatMessageRow,
 } from '@/server/db/schema';
+import { getCommunityPostsByIds, loadCompaniesWithPhotosByIds } from './community';
 import { ForbiddenError, NotFoundError } from './errors';
 
 export function canonicalizeParticipantPair(
@@ -110,23 +111,44 @@ export async function getUnreadMessagesCount(userId: string): Promise<number> {
   return Number(row?.count ?? 0);
 }
 
-export async function getThreadsForUser(userId: string): Promise<{
+export interface MessagesPageData {
   threads: ChatThread[];
   unreadTotal: number;
   contextJobIdByCompanyId: Record<string, string>;
-}> {
+  companies: Company[];
+  posts: CommunityPost[];
+}
+
+async function loadHydratedThreadsForUser(
+  userId: string,
+  includeContext: boolean
+): Promise<MessagesPageData> {
   if (!uuidSchema.safeParse(userId).success) {
-    return { threads: [], unreadTotal: 0, contextJobIdByCompanyId: {} };
+    return {
+      threads: [],
+      unreadTotal: 0,
+      contextJobIdByCompanyId: {},
+      companies: [],
+      posts: [],
+    };
   }
 
   const db = getDb();
-  const threadRows = await db
-    .select()
-    .from(chatThreads)
-    .where(or(eq(chatThreads.participantAId, userId), eq(chatThreads.participantBId, userId)));
+  const threadRows = await withDbRetry(() =>
+    db
+      .select()
+      .from(chatThreads)
+      .where(or(eq(chatThreads.participantAId, userId), eq(chatThreads.participantBId, userId)))
+  );
 
   if (threadRows.length === 0) {
-    return { threads: [], unreadTotal: 0, contextJobIdByCompanyId: {} };
+    return {
+      threads: [],
+      unreadTotal: 0,
+      contextJobIdByCompanyId: {},
+      companies: [],
+      posts: [],
+    };
   }
 
   const threadIds = threadRows.map((thread) => thread.id);
@@ -144,11 +166,26 @@ export async function getThreadsForUser(userId: string): Promise<{
         .filter((companyId): companyId is string => Boolean(companyId))
     )
   );
+  const contextPostIds = Array.from(
+    new Set(
+      threadRows
+        .map((thread) => thread.contextPostId)
+        .filter((postId): postId is string => Boolean(postId))
+    )
+  );
 
   const now = new Date();
 
-  const [peerProfiles, peerReviewRows, messageRows, readRows, activeContextJobs] =
-    await Promise.all([
+  const [
+    peerProfiles,
+    peerReviewRows,
+    messageRows,
+    readRows,
+    activeContextJobs,
+    contextCompanies,
+    contextPosts,
+  ] = await withDbRetry(() =>
+    Promise.all([
       db.select().from(profiles).where(inArray(profiles.id, peerIds)),
       db
         .select({ authorId: communityPosts.authorId })
@@ -178,7 +215,14 @@ export async function getThreadsForUser(userId: string): Promise<{
             )
             .orderBy(desc(jobListings.updatedAt))
         : Promise.resolve([]),
-    ]);
+      includeContext && contextCompanyIds.length > 0
+        ? loadCompaniesWithPhotosByIds(contextCompanyIds, db)
+        : Promise.resolve([]),
+      includeContext && contextPostIds.length > 0
+        ? getCommunityPostsByIds(userId, contextPostIds)
+        : Promise.resolve([]),
+    ])
+  );
 
   const peerById = new Map(peerProfiles.map((profile) => [profile.id, profile]));
   const reviewedPeerIds = new Set(peerReviewRows.map((row) => row.authorId));
@@ -247,7 +291,25 @@ export async function getThreadsForUser(userId: string): Promise<{
     threads,
     unreadTotal,
     contextJobIdByCompanyId,
+    companies: contextCompanies,
+    posts: contextPosts,
   };
+}
+
+export async function getThreadsForUser(userId: string): Promise<{
+  threads: ChatThread[];
+  unreadTotal: number;
+  contextJobIdByCompanyId: Record<string, string>;
+}> {
+  const { threads, unreadTotal, contextJobIdByCompanyId } = await loadHydratedThreadsForUser(
+    userId,
+    false
+  );
+  return { threads, unreadTotal, contextJobIdByCompanyId };
+}
+
+export async function getMessagesPageData(userId: string): Promise<MessagesPageData> {
+  return loadHydratedThreadsForUser(userId, true);
 }
 
 export async function getThreadMessagesForUser(
