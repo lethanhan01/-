@@ -47,3 +47,41 @@
     max-height: rem(460px);
   }
 }
+
+.shiftChipIcon {
+  display: none;
+}
+
+.shiftChipLabel {
+  border-radius: var(--mantine-radius-md);
+  font-weight: 500;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+
+  &[data-checked] {
+    background-color: var(--mantine-primary-color-light);
+    color: var(--mantine-primary-color-light-color);
+    font-weight: 600;
+  }
+}
+
+.filterSelectOption {
+  border-radius: var(--mantine-radius-md);
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  justify-content: flex-start;
+  text-align: left;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+
+  &:hover:not([data-checked]) {
+    background-color: var(--mantine-color-default-hover);
+  }
+
+  &[data-checked] {
+    background-color: var(--mantine-primary-color-light);
+    color: var(--mantine-primary-color-light-color);
+    font-weight: 600;
+  }
+}

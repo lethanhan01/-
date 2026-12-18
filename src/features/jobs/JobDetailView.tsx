@@ -41,6 +41,7 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
+import { ImageLightboxModal } from '@/components/Modals/ImageLightboxModal';
 import { PostComposerModal } from '@/components/Modals/PostComposerModal';
 import { ReportModal } from '@/components/Modals/ReportModal';
 import { TrustBadge } from '@/components/TrustBadge/TrustBadge';
@@ -181,11 +182,14 @@ function JobOverviewCard({
 function WorkplaceMediaCard({
   company,
   onOpenVideo,
+  onZoomPhotos,
 }: Readonly<{
   company: Company;
   onOpenVideo: () => void;
+  onZoomPhotos: (images: string[], index: number) => void;
 }>) {
   const hasMedia = company.photos.length > 0 || Boolean(company.videoPreview);
+  const photoUrls = company.photos.map((photo) => photo.url);
   return (
     <Card p="md">
       <Stack gap="sm">
@@ -194,16 +198,22 @@ function WorkplaceMediaCard({
         </Title>
         {hasMedia ? (
           <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-            {company.photos.map((photo) => (
+            {company.photos.map((photo, idx) => (
               <Stack key={photo.id} gap={4}>
-                <Image
-                  src={photo.url}
-                  fallbackSrc={PHOTO_FALLBACK}
-                  h={170}
-                  radius="md"
-                  fit="cover"
-                  alt={photo.caption}
-                />
+                <UnstyledButton
+                  onClick={() => onZoomPhotos(photoUrls, idx)}
+                  className={classes.evidenceThumbButton}
+                  aria-label={`Phóng to ảnh ${photo.caption}`}
+                >
+                  <Image
+                    src={photo.url}
+                    fallbackSrc={PHOTO_FALLBACK}
+                    radius="md"
+                    fit="cover"
+                    className={classes.mediaThumb4x3}
+                    alt={photo.caption}
+                  />
+                </UnstyledButton>
                 <Text size="xs" c="dimmed">
                   {photo.caption}
                 </Text>
@@ -216,9 +226,9 @@ function WorkplaceMediaCard({
                     <Image
                       src={company.videoPreview.thumbnailUrl}
                       fallbackSrc={PHOTO_FALLBACK}
-                      h={130}
                       radius="sm"
                       fit="cover"
+                      className={classes.mediaThumb4x3}
                       alt={company.videoPreview.title}
                     />
                     <Group justify="space-between">
@@ -255,7 +265,7 @@ function CompanyRatingSummaryCard({
   company: Company;
   stats: CompanyRatingStats;
   onWriteReview: () => void;
-  onZoomImage: (url: string) => void;
+  onZoomImage: (images: string[], index: number) => void;
 }>) {
   const [filter, setFilter] = useState<RatingFilterValue>('all');
 
@@ -509,16 +519,16 @@ function CompanyRatingSummaryCard({
                             {post.evidenceImages.map((imgUrl, idx) => (
                               <UnstyledButton
                                 key={`${post.id}-img-${idx}`}
-                                onClick={() => onZoomImage(imgUrl)}
+                                onClick={() => onZoomImage(post.evidenceImages, idx)}
                                 className={classes.evidenceThumbButton}
                                 aria-label={`Phóng to ảnh đánh giá ${idx + 1} của ${post.authorName}`}
                               >
                                 <Image
                                   src={imgUrl}
                                   fallbackSrc={PHOTO_FALLBACK}
-                                  h={90}
                                   radius="sm"
                                   fit="cover"
+                                  className={classes.mediaThumb4x3}
                                   alt={`Ảnh minh chứng đánh giá ${idx + 1}`}
                                 />
                               </UnstyledButton>
@@ -591,7 +601,7 @@ function CompanySidebarCards({
                 color="success"
                 leftSection={<IconCheck size={16} />}
               >
-                Đã ứng tuyển — Xem lại (MH-02)
+                Đã ứng tuyển — Xem lịch sử ứng tuyển
               </Button>
             ) : (
               <Button
@@ -700,7 +710,10 @@ export function JobDetailView({
   const [reportOpened, { open: openReport, close: closeReport }] = useDisclosure(false);
   const [videoOpened, { open: openVideo, close: closeVideo }] = useDisclosure(false);
   const [composerOpened, { open: openComposer, close: closeComposer }] = useDisclosure(false);
-  const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
+  const [lightboxState, setLightboxState] = useState<{
+    images: string[];
+    index: number;
+  } | null>(null);
 
   const ratingStats = useMemo(
     () => computeCompanyRatingStats(company.id, companyPosts),
@@ -761,13 +774,17 @@ export function JobDetailView({
           <Stack gap="md">
             <JobOverviewCard job={job} company={company} scheduleMatch={scheduleMatch} />
 
-            <WorkplaceMediaCard company={company} onOpenVideo={openVideo} />
+            <WorkplaceMediaCard
+              company={company}
+              onOpenVideo={openVideo}
+              onZoomPhotos={(images, index) => setLightboxState({ images, index })}
+            />
 
             <CompanyRatingSummaryCard
               company={company}
               stats={ratingStats}
               onWriteReview={openComposer}
-              onZoomImage={setZoomImageUrl}
+              onZoomImage={(images, index) => setLightboxState({ images, index })}
             />
 
             <Card p="md">
@@ -823,16 +840,13 @@ export function JobDetailView({
         initialMode="review"
       />
 
-      <Modal
-        opened={Boolean(zoomImageUrl)}
-        onClose={() => setZoomImageUrl(null)}
-        size="lg"
-        title="Ảnh minh chứng thực tế"
-      >
-        {zoomImageUrl ? (
-          <Image src={zoomImageUrl} fallbackSrc={PHOTO_FALLBACK} radius="md" alt="Ảnh phóng to" />
-        ) : null}
-      </Modal>
+      <ImageLightboxModal
+        opened={Boolean(lightboxState)}
+        images={lightboxState?.images ?? []}
+        initialIndex={lightboxState?.index ?? 0}
+        altPrefix="Ảnh minh chứng thực tế"
+        onClose={() => setLightboxState(null)}
+      />
 
       <ReportModal
         opened={reportOpened}
@@ -853,9 +867,9 @@ export function JobDetailView({
             <Image
               src={company.videoPreview.thumbnailUrl}
               fallbackSrc={PHOTO_FALLBACK}
-              h={260}
               radius="md"
               fit="cover"
+              className={classes.mediaThumb4x3}
               alt={company.videoPreview.title}
             />
             <Badge color="brand">Thời lượng: {company.videoPreview.durationLabel}</Badge>

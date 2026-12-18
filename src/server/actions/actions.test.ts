@@ -917,8 +917,7 @@ describe('Server Actions', () => {
 
       expect(result).toEqual({ ok: true, data: undefined });
       expect(insertedRecords).toHaveLength(1);
-      expect(mockRevalidatePath).toHaveBeenCalledWith('/messages');
-      expect(mockRevalidatePath).toHaveBeenCalledWith('/', 'layout');
+      expect(mockRevalidatePath).not.toHaveBeenCalled();
     });
   });
 });

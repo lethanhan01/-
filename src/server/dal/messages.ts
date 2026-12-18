@@ -2,7 +2,12 @@ import 'server-only';
 
 import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { uuidSchema } from '@/domain/schemas';
-import type { ChatMessage, ChatThread, CommunityPost, Company } from '@/domain/types';
+import type {
+  ChatMessage,
+  ChatThread,
+  MessageContextCompany,
+  MessageContextPost,
+} from '@/domain/types';
 import { getDb } from '@/server/db';
 import { withDbRetry } from '@/server/db/retry';
 import {
@@ -10,12 +15,14 @@ import {
   chatThreadReads,
   chatThreads,
   communityPosts,
+  companies,
   jobListings,
   profiles,
   type ChatMessageRow,
 } from '@/server/db/schema';
-import { getCommunityPostsByIds, loadCompaniesWithPhotosByIds } from './community';
 import { ForbiddenError, NotFoundError } from './errors';
+
+const INITIAL_MESSAGES_PER_THREAD = 50;
 
 export function canonicalizeParticipantPair(
   userA: string,
@@ -115,8 +122,8 @@ export interface MessagesPageData {
   threads: ChatThread[];
   unreadTotal: number;
   contextJobIdByCompanyId: Record<string, string>;
-  companies: Company[];
-  posts: CommunityPost[];
+  companies: MessageContextCompany[];
+  posts: MessageContextPost[];
 }
 
 async function loadHydratedThreadsForUser(
@@ -197,7 +204,10 @@ async function loadHydratedThreadsForUser(
         .select()
         .from(chatMessages)
         .where(inArray(chatMessages.threadId, threadIds))
-        .orderBy(asc(chatMessages.sentAt))
+        .orderBy(desc(chatMessages.sentAt))
+        .limit(
+          Math.max(INITIAL_MESSAGES_PER_THREAD, threadIds.length * INITIAL_MESSAGES_PER_THREAD)
+        )
     ),
     withDbRetry(() =>
       db
@@ -223,10 +233,28 @@ async function loadHydratedThreadsForUser(
         )
       : Promise.resolve([]),
     includeContext && contextCompanyIds.length > 0
-      ? loadCompaniesWithPhotosByIds(contextCompanyIds, db)
+      ? withDbRetry(() =>
+          db
+            .select({
+              id: companies.id,
+              name: companies.name,
+              trustScore: companies.trustScore,
+              reviewCount: companies.reviewCount,
+            })
+            .from(companies)
+            .where(inArray(companies.id, contextCompanyIds))
+        )
       : Promise.resolve([]),
     includeContext && contextPostIds.length > 0
-      ? getCommunityPostsByIds(userId, contextPostIds)
+      ? withDbRetry(() =>
+          db
+            .select({
+              id: communityPosts.id,
+              title: communityPosts.title,
+            })
+            .from(communityPosts)
+            .where(inArray(communityPosts.id, contextPostIds))
+        )
       : Promise.resolve([]),
   ]);
 
@@ -238,10 +266,15 @@ async function loadHydratedThreadsForUser(
   for (const message of messageRows) {
     const existing = messagesByThreadId.get(message.threadId);
     if (existing) {
-      existing.push(message);
+      if (existing.length < INITIAL_MESSAGES_PER_THREAD) {
+        existing.push(message);
+      }
     } else {
       messagesByThreadId.set(message.threadId, [message]);
     }
+  }
+  for (const list of messagesByThreadId.values()) {
+    list.reverse();
   }
 
   const contextJobIdByCompanyId: Record<string, string> = {};

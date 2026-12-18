@@ -1,4 +1,4 @@
-import { act, render, screen, userEvent, waitFor } from '@test-utils';
+import { act, fireEvent, render, screen, userEvent, waitFor } from '@test-utils';
 import { renderToString } from 'react-dom/server';
 import { hydrateRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -458,5 +458,159 @@ describe('MessagesView (MH-05)', () => {
 
     expect(screen.getByText(`${unreviewedCompany.name} • Chưa có đánh giá`)).toBeInTheDocument();
     expect(screen.queryByText(/0\.0 ★/)).not.toBeInTheDocument();
+  });
+
+  it('supports optimistic consecutive sends where the 1st fails and the 2nd succeeds, with retry and remove', async () => {
+    const user = userEvent.setup();
+
+    let resolveFirst!: (val: { ok: false; error: string }) => void;
+    let resolveSecond!: (val: { ok: true; data: ChatMessage }) => void;
+
+    mockSendMessageAction
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve as typeof resolveFirst;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve as typeof resolveSecond;
+          })
+      );
+
+    render(
+      <>
+        <Notifications />
+        <MessagesView
+          profile={SAMPLE_PROFILE}
+          initialThreads={SAMPLE_THREADS}
+          companies={SAMPLE_COMPANIES}
+          posts={SAMPLE_POSTS}
+          contextJobIdByCompanyId={{ [COMPANY_1_ID]: JOB_1_ID }}
+          initialThreadId={THREAD_1_ID}
+        />
+      </>
+    );
+
+    const input = screen.getByPlaceholderText(/Nhập tin nhắn\.\.\./i);
+    const sendBtn = screen.getByRole('button', { name: /Gửi tin nhắn/i });
+
+    // Send 1st message -> appears immediately with sending state, input remains enabled
+    await user.type(input, 'Tin nhắn thứ nhất');
+    await user.click(sendBtn);
+    expect(input).not.toBeDisabled();
+    expect(sendBtn).not.toBeDisabled();
+    expect(screen.getAllByText('Tin nhắn thứ nhất')).toHaveLength(2);
+
+    // Send 2nd message immediately while 1st is still in-flight
+    await user.type(input, 'Tin nhắn thứ hai');
+    await user.click(sendBtn);
+    expect(screen.getAllByText('Tin nhắn thứ hai').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Đang gửi...')).toHaveLength(2);
+
+    // 1st fails, 2nd succeeds
+    await act(async () => {
+      resolveFirst({ ok: false, error: 'Mất kết nối tạm thời' });
+      resolveSecond({
+        ok: true,
+        data: {
+          id: MSG_5_ID,
+          sender: 'me',
+          senderId: SAMPLE_PROFILE.id,
+          text: 'Tin nhắn thứ hai',
+          sentAt: '2026-04-07T08:10:00.000Z',
+        },
+      });
+    });
+
+    // 1st shows error + Retry + Remove, 2nd is settled, draft is NOT overwritten
+    expect(screen.getAllByText('Mất kết nối tạm thời').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('button', { name: /Thử lại/i })).toBeInTheDocument();
+    expect(input).toHaveValue('');
+
+    // Retry 1st message -> succeeds
+    mockSendMessageAction.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        id: '66666666-6666-4666-8666-666666666666',
+        sender: 'me',
+        senderId: SAMPLE_PROFILE.id,
+        text: 'Tin nhắn thứ nhất',
+        sentAt: '2026-04-07T08:11:00.000Z',
+      },
+    });
+    await user.click(screen.getByRole('button', { name: /Thử lại/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /Thử lại/i })).not.toBeInTheDocument();
+    });
+    expect(screen.getAllByText('Tin nhắn thứ nhất').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('keeps server afterCursor when optimistic temp message exists and reconciles duplicate from pollMessages', async () => {
+    vi.useFakeTimers();
+
+    let resolveSend!: (val: { ok: true; data: ChatMessage }) => void;
+    mockSendMessageAction.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSend = resolve as typeof resolveSend;
+        })
+    );
+
+    const serverConfirmedMsg: ChatMessage = {
+      id: MSG_5_ID,
+      sender: 'me',
+      senderId: SAMPLE_PROFILE.id,
+      text: 'Tin nhắn lạc quan',
+      sentAt: '2026-04-07T08:06:00.000Z',
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ messages: [serverConfirmedMsg] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <>
+        <Notifications />
+        <MessagesView
+          profile={SAMPLE_PROFILE}
+          initialThreads={SAMPLE_THREADS}
+          companies={SAMPLE_COMPANIES}
+          posts={SAMPLE_POSTS}
+          contextJobIdByCompanyId={{ [COMPANY_1_ID]: JOB_1_ID }}
+          initialThreadId={THREAD_1_ID}
+        />
+      </>
+    );
+
+    const input = screen.getByPlaceholderText(/Nhập tin nhắn\.\.\./i);
+    fireEvent.change(input, { target: { value: 'Tin nhắn lạc quan' } });
+    fireEvent.click(screen.getByRole('button', { name: /Gửi tin nhắn/i }));
+
+    // Poll runs BEFORE sendMessageAction resolves -> afterCursor must still be server's 08:00:00.000Z
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/messages/${THREAD_1_ID}?after=${encodeURIComponent('2026-04-07T08:00:00.000Z')}`,
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+
+    // Server message arrived via poll -> temp message replaced, no duplicate bubble
+    expect(screen.getAllByText('Tin nhắn lạc quan')).toHaveLength(2); // 1 in thread preview + 1 bubble
+
+    // Now sendMessageAction resolves -> still no duplicate
+    await act(async () => {
+      resolveSend({ ok: true, data: serverConfirmedMsg });
+    });
+    expect(screen.getAllByText('Tin nhắn lạc quan')).toHaveLength(2);
   });
 });

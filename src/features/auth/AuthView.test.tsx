@@ -264,13 +264,15 @@ describe('ScheduleSetupView', () => {
     expect(mockRouter.refresh).not.toHaveBeenCalled();
   });
 
-  it('blocks submission when no busy ranges have been added', async () => {
+  it('allows submission when no busy ranges have been added (free all week)', async () => {
     const user = userEvent.setup();
     renderScheduleSetupView();
 
     await user.click(screen.getByRole('button', { name: /Lưu lịch và truy cập/i }));
 
-    expect(mockCompleteScheduleSetupAction).not.toHaveBeenCalled();
-    expect(mockRouter.replace).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(mockCompleteScheduleSetupAction).toHaveBeenCalledWith([]);
+    });
+    expect(mockRouter.replace).toHaveBeenCalledWith('/');
   });
 });
