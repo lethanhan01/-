@@ -648,6 +648,7 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
       name: /Cơ sở/i,
     }) as HTMLInputElement;
     expect(companyInput.value).toBe(SAMPLE_COMPANY.name);
+    expect(companyInput).toHaveAttribute('readonly');
   });
 
   it('MH-06: auto-fills profile, uploads CV via signed URL, submits application, and redirects to /profile?tab=history', async () => {
