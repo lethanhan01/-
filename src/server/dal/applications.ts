@@ -4,6 +4,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { uuidSchema } from '@/domain/schemas';
 import type { ApplicationRecord } from '@/domain/types';
 import { getDb } from '@/server/db';
+import { withDbRetry } from '@/server/db/retry';
 import { applications, companies, jobListings, type ApplicationRow } from '@/server/db/schema';
 
 interface ApplicationJoinedRow {
@@ -40,17 +41,19 @@ export async function getUserApplications(userId: string): Promise<ApplicationRe
   }
 
   const db = getDb();
-  const rows = await db
-    .select({
-      application: applications,
-      jobTitle: jobListings.title,
-      companyName: companies.name,
-    })
-    .from(applications)
-    .leftJoin(jobListings, eq(applications.jobId, jobListings.id))
-    .leftJoin(companies, eq(applications.companyId, companies.id))
-    .where(eq(applications.applicantId, userId))
-    .orderBy(desc(applications.submittedAt));
+  const rows = await withDbRetry(() =>
+    db
+      .select({
+        application: applications,
+        jobTitle: jobListings.title,
+        companyName: companies.name,
+      })
+      .from(applications)
+      .leftJoin(jobListings, eq(applications.jobId, jobListings.id))
+      .leftJoin(companies, eq(applications.companyId, companies.id))
+      .where(eq(applications.applicantId, userId))
+      .orderBy(desc(applications.submittedAt))
+  );
 
   return rows.map(mapApplicationRow);
 }
@@ -64,18 +67,20 @@ export async function getExistingApplicationForJob(
   }
 
   const db = getDb();
-  const [row] = await db
-    .select({
-      application: applications,
-      jobTitle: jobListings.title,
-      companyName: companies.name,
-    })
-    .from(applications)
-    .leftJoin(jobListings, eq(applications.jobId, jobListings.id))
-    .leftJoin(companies, eq(applications.companyId, companies.id))
-    .where(and(eq(applications.applicantId, userId), eq(applications.jobId, jobId)))
-    .orderBy(desc(applications.submittedAt))
-    .limit(1);
+  const [row] = await withDbRetry(() =>
+    db
+      .select({
+        application: applications,
+        jobTitle: jobListings.title,
+        companyName: companies.name,
+      })
+      .from(applications)
+      .leftJoin(jobListings, eq(applications.jobId, jobListings.id))
+      .leftJoin(companies, eq(applications.companyId, companies.id))
+      .where(and(eq(applications.applicantId, userId), eq(applications.jobId, jobId)))
+      .orderBy(desc(applications.submittedAt))
+      .limit(1)
+  );
 
   return row ? mapApplicationRow(row) : null;
 }

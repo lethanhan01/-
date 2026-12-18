@@ -4,6 +4,7 @@ import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-or
 import { uuidSchema } from '@/domain/schemas';
 import type { ChatMessage, ChatThread } from '@/domain/types';
 import { getDb } from '@/server/db';
+import { withDbRetry } from '@/server/db/retry';
 import {
   chatMessages,
   chatThreadReads,
@@ -85,21 +86,26 @@ export async function getUnreadMessagesCount(userId: string): Promise<number> {
   }
 
   const db = getDb();
-  const [row] = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(chatMessages)
-    .innerJoin(chatThreads, eq(chatMessages.threadId, chatThreads.id))
-    .leftJoin(
-      chatThreadReads,
-      and(eq(chatThreadReads.threadId, chatThreads.id), eq(chatThreadReads.userId, userId))
-    )
-    .where(
-      and(
-        or(eq(chatThreads.participantAId, userId), eq(chatThreads.participantBId, userId)),
-        ne(chatMessages.senderId, userId),
-        or(isNull(chatThreadReads.lastReadAt), gt(chatMessages.sentAt, chatThreadReads.lastReadAt))
+  const [row] = await withDbRetry(() =>
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(chatMessages)
+      .innerJoin(chatThreads, eq(chatMessages.threadId, chatThreads.id))
+      .leftJoin(
+        chatThreadReads,
+        and(eq(chatThreadReads.threadId, chatThreads.id), eq(chatThreadReads.userId, userId))
       )
-    );
+      .where(
+        and(
+          or(eq(chatThreads.participantAId, userId), eq(chatThreads.participantBId, userId)),
+          ne(chatMessages.senderId, userId),
+          or(
+            isNull(chatThreadReads.lastReadAt),
+            gt(chatMessages.sentAt, chatThreadReads.lastReadAt)
+          )
+        )
+      )
+  );
 
   return Number(row?.count ?? 0);
 }
@@ -257,7 +263,9 @@ export async function getThreadMessagesForUser(
   }
 
   const db = getDb();
-  const [thread] = await db.select().from(chatThreads).where(eq(chatThreads.id, threadId)).limit(1);
+  const [thread] = await withDbRetry(() =>
+    db.select().from(chatThreads).where(eq(chatThreads.id, threadId)).limit(1)
+  );
 
   if (!thread) {
     throw new NotFoundError('Chat thread not found');
@@ -275,11 +283,13 @@ export async function getThreadMessagesForUser(
     }
   }
 
-  const rows = await db
-    .select()
-    .from(chatMessages)
-    .where(and(...conditions))
-    .orderBy(asc(chatMessages.sentAt));
+  const rows = await withDbRetry(() =>
+    db
+      .select()
+      .from(chatMessages)
+      .where(and(...conditions))
+      .orderBy(asc(chatMessages.sentAt))
+  );
 
   return rows.map((row) => mapChatMessageRow(row, userId));
 }

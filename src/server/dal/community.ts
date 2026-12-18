@@ -11,6 +11,7 @@ import type {
   StudentAnchorZone,
 } from '@/domain/types';
 import { type AppDatabase, getDb } from '@/server/db';
+import { withDbRetry } from '@/server/db/retry';
 import {
   anchorZones,
   communityPosts,
@@ -126,19 +127,21 @@ async function queryHydratedCommunityPosts(
 ): Promise<CommunityPost[]> {
   const db = getDb();
 
-  const baseQuery = db
-    .select({
-      post: communityPosts,
-      authorName: profiles.fullName,
-      authorUniversity: profiles.university,
-      authorReputationPoints: profiles.reputationPoints,
-    })
-    .from(communityPosts)
-    .leftJoin(profiles, eq(communityPosts.authorId, profiles.id));
+  const postRows: PostWithAuthorRow[] = await withDbRetry(() => {
+    const baseQuery = db
+      .select({
+        post: communityPosts,
+        authorName: profiles.fullName,
+        authorUniversity: profiles.university,
+        authorReputationPoints: profiles.reputationPoints,
+      })
+      .from(communityPosts)
+      .leftJoin(profiles, eq(communityPosts.authorId, profiles.id));
 
-  const postRows: PostWithAuthorRow[] = whereClause
-    ? await baseQuery.where(whereClause).orderBy(desc(communityPosts.createdAt))
-    : await baseQuery.orderBy(desc(communityPosts.createdAt));
+    return whereClause
+      ? baseQuery.where(whereClause).orderBy(desc(communityPosts.createdAt))
+      : baseQuery.orderBy(desc(communityPosts.createdAt));
+  });
 
   if (postRows.length === 0) {
     return [];
@@ -147,32 +150,34 @@ async function queryHydratedCommunityPosts(
   const postIds = postRows.map((item) => item.post.id);
   const validViewerId = uuidSchema.safeParse(viewerUserId).success ? viewerUserId : null;
 
-  const [commentRows, voteRows] = await Promise.all([
-    db
-      .select({
-        id: postComments.id,
-        postId: postComments.postId,
-        content: postComments.content,
-        createdAt: postComments.createdAt,
-        authorName: profiles.fullName,
-        authorUniversity: profiles.university,
-      })
-      .from(postComments)
-      .leftJoin(profiles, eq(postComments.authorId, profiles.id))
-      .where(inArray(postComments.postId, postIds))
-      .orderBy(asc(postComments.createdAt)),
-    validViewerId
-      ? db
-          .select({ postId: postHelpfulVotes.postId })
-          .from(postHelpfulVotes)
-          .where(
-            and(
-              eq(postHelpfulVotes.userId, validViewerId),
-              inArray(postHelpfulVotes.postId, postIds)
+  const [commentRows, voteRows] = await withDbRetry(() =>
+    Promise.all([
+      db
+        .select({
+          id: postComments.id,
+          postId: postComments.postId,
+          content: postComments.content,
+          createdAt: postComments.createdAt,
+          authorName: profiles.fullName,
+          authorUniversity: profiles.university,
+        })
+        .from(postComments)
+        .leftJoin(profiles, eq(postComments.authorId, profiles.id))
+        .where(inArray(postComments.postId, postIds))
+        .orderBy(asc(postComments.createdAt)),
+      validViewerId
+        ? db
+            .select({ postId: postHelpfulVotes.postId })
+            .from(postHelpfulVotes)
+            .where(
+              and(
+                eq(postHelpfulVotes.userId, validViewerId),
+                inArray(postHelpfulVotes.postId, postIds)
+              )
             )
-          )
-      : Promise.resolve([]),
-  ]);
+        : Promise.resolve([]),
+    ])
+  );
 
   const commentsByPostId = new Map<string, PostComment[]>();
   for (const comment of commentRows as CommentWithAuthorRow[]) {
@@ -250,23 +255,25 @@ export async function getCommunityFeed(
   const db = getDb();
   const now = new Date();
 
-  const [posts, allCompanies, activeJobs, anchorZoneRows] = await Promise.all([
-    queryHydratedCommunityPosts(
-      userId,
-      validCompanyId ? eq(communityPosts.companyId, validCompanyId) : undefined
-    ),
-    loadCompaniesWithPhotos(db),
-    db
-      .select({
-        id: jobListings.id,
-        companyId: jobListings.companyId,
-        updatedAt: jobListings.updatedAt,
-      })
-      .from(jobListings)
-      .where(gt(jobListings.expiresAt, now))
-      .orderBy(desc(jobListings.updatedAt)),
-    db.select().from(anchorZones).orderBy(asc(anchorZones.label)),
-  ]);
+  const [posts, allCompanies, activeJobs, anchorZoneRows] = await withDbRetry(() =>
+    Promise.all([
+      queryHydratedCommunityPosts(
+        userId,
+        validCompanyId ? eq(communityPosts.companyId, validCompanyId) : undefined
+      ),
+      loadCompaniesWithPhotos(db),
+      db
+        .select({
+          id: jobListings.id,
+          companyId: jobListings.companyId,
+          updatedAt: jobListings.updatedAt,
+        })
+        .from(jobListings)
+        .where(gt(jobListings.expiresAt, now))
+        .orderBy(desc(jobListings.updatedAt)),
+      db.select().from(anchorZones).orderBy(asc(anchorZones.label)),
+    ])
+  );
 
   const jobIdByCompanyId: Record<string, string> = {};
   for (const job of activeJobs) {
