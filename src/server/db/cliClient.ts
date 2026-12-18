@@ -1,17 +1,47 @@
 import dotenv from 'dotenv';
-import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import postgres, { type Sql } from 'postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
 import * as schema from './schema';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config();
 
-export type CliDatabase = PostgresJsDatabase<typeof schema>;
+export type CliDatabase = NodePgDatabase<typeof schema>;
 
 export interface CliDbConnection {
   db: CliDatabase;
-  sql: Sql;
+  pool: Pool;
   close: () => Promise<void>;
+}
+
+function sanitizeCliUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.searchParams.delete('pgbouncer');
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+function resolveCliSsl(rawUrl: string): false | { rejectUnauthorized: false } {
+  try {
+    const parsed = new URL(rawUrl);
+    const hostname = parsed.hostname.toLowerCase();
+    const sslMode = parsed.searchParams.get('sslmode')?.toLowerCase();
+    if (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      hostname === '[::1]' ||
+      sslMode === 'disable'
+    ) {
+      return false;
+    }
+    return { rejectUnauthorized: false };
+  } catch {
+    return { rejectUnauthorized: false };
+  }
 }
 
 export function resolveCliDatabaseUrl(overrideUrl?: string): string {
@@ -26,15 +56,26 @@ export function resolveCliDatabaseUrl(overrideUrl?: string): string {
 }
 
 export function createCliDb(overrideUrl?: string): CliDbConnection {
-  const url = resolveCliDatabaseUrl(overrideUrl);
-  const sql = postgres(url, { prepare: false, max: 1 });
-  const db = drizzle(sql, { schema });
+  const rawUrl = resolveCliDatabaseUrl(overrideUrl);
+  const pool = new Pool({
+    connectionString: sanitizeCliUrl(rawUrl),
+    ssl: resolveCliSsl(rawUrl),
+    max: 1,
+    connectionTimeoutMillis: 10_000,
+    query_timeout: 30_000,
+  });
+
+  pool.on('error', (err) => {
+    console.error('[db:cli] Unexpected idle client error:', err.message);
+  });
+
+  const db = drizzle(pool, { schema });
 
   return {
     db,
-    sql,
+    pool,
     close: async () => {
-      await sql.end({ timeout: 5 });
+      await pool.end();
     },
   };
 }
