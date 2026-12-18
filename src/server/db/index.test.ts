@@ -48,10 +48,10 @@ describe('server/db pg.Pool configuration', () => {
       .__parttimeJobsDbCache;
   });
 
-  it('strips Prisma pgbouncer param while preserving credentials and other query params', () => {
+  it('strips Prisma pgbouncer and sslmode/ssl params while preserving credentials and other query params', () => {
     expect(
       sanitizeDatabaseUrl(
-        'postgresql://postgres.ref:sec%40ret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true&application_name=web'
+        'postgresql://postgres.ref:sec%40ret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true&sslmode=require&ssl=true&application_name=web'
       )
     ).toBe(
       'postgresql://postgres.ref:sec%40ret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?application_name=web'

@@ -180,24 +180,24 @@ export async function getFilteredJobsForUser(
     listingRows,
     shiftRows,
     historyRows,
-  ] = await withDbRetry(() =>
-    Promise.all([
-      shouldQueryProfile
-        ? db
+  ] = await Promise.all([
+    shouldQueryProfile
+      ? withDbRetry(() =>
+          db
             .select({ anchorZoneId: profiles.anchorZoneId })
             .from(profiles)
             .where(eq(profiles.id, userId))
             .limit(1)
-        : Promise.resolve([]),
-      safeAnchorZonePromise,
-      getAnchorZones(),
-      getBusyScheduleByUserId(userId),
-      loadCompaniesWithPhotos(db),
-      db.select().from(jobListings),
-      db.select().from(jobShifts),
-      db.select().from(jobEditHistory),
-    ])
-  );
+        )
+      : Promise.resolve([]),
+    safeAnchorZonePromise,
+    getAnchorZones(),
+    getBusyScheduleByUserId(userId),
+    loadCompaniesWithPhotos(db),
+    withDbRetry(() => db.select().from(jobListings)),
+    withDbRetry(() => db.select().from(jobShifts)),
+    withDbRetry(() => db.select().from(jobEditHistory)),
+  ]);
 
   const listingIdSet = new Set(listingRows.map((row) => row.id));
 
@@ -349,18 +349,20 @@ export async function getJobDetailById(
     companyPosts,
     existingApplication,
     anchorZonesList,
-  ] = await withDbRetry(() =>
-    Promise.all([
-      db.select().from(jobListings).where(eq(jobListings.dedupeKey, targetRow.dedupeKey)),
-      db.select().from(jobShifts).where(eq(jobShifts.jobId, targetRow.id)),
-      db.select().from(jobEditHistory).where(eq(jobEditHistory.jobId, targetRow.id)),
-      loadCompaniesWithPhotos(db),
-      getBusyScheduleByUserId(userId),
-      getCommunityPostsByCompanyId(userId, targetRow.companyId),
-      getExistingApplicationForJob(userId, targetRow.id),
-      getAnchorZones(),
-    ])
-  );
+  ] = await Promise.all([
+    withDbRetry(() =>
+      db.select().from(jobListings).where(eq(jobListings.dedupeKey, targetRow.dedupeKey))
+    ),
+    withDbRetry(() => db.select().from(jobShifts).where(eq(jobShifts.jobId, targetRow.id))),
+    withDbRetry(() =>
+      db.select().from(jobEditHistory).where(eq(jobEditHistory.jobId, targetRow.id))
+    ),
+    loadCompaniesWithPhotos(db),
+    getBusyScheduleByUserId(userId),
+    getCommunityPostsByCompanyId(userId, targetRow.companyId),
+    getExistingApplicationForJob(userId, targetRow.id),
+    getAnchorZones(),
+  ]);
 
   const company = allCompanies.find((item) => item.id === targetRow.companyId);
   if (!company) {
@@ -407,21 +409,27 @@ export async function getJobApplyDataById(
     photoRows,
     busySchedule,
     existingApplication,
-  ] = await withDbRetry(() =>
-    Promise.all([
-      db.select().from(jobListings).where(eq(jobListings.dedupeKey, targetRow.dedupeKey)),
-      db.select().from(jobShifts).where(eq(jobShifts.jobId, targetRow.id)),
-      db.select().from(jobEditHistory).where(eq(jobEditHistory.jobId, targetRow.id)),
-      db.select().from(companies).where(eq(companies.id, targetRow.companyId)).limit(1),
+  ] = await Promise.all([
+    withDbRetry(() =>
+      db.select().from(jobListings).where(eq(jobListings.dedupeKey, targetRow.dedupeKey))
+    ),
+    withDbRetry(() => db.select().from(jobShifts).where(eq(jobShifts.jobId, targetRow.id))),
+    withDbRetry(() =>
+      db.select().from(jobEditHistory).where(eq(jobEditHistory.jobId, targetRow.id))
+    ),
+    withDbRetry(() =>
+      db.select().from(companies).where(eq(companies.id, targetRow.companyId)).limit(1)
+    ),
+    withDbRetry(() =>
       db
         .select()
         .from(companyPhotos)
         .where(eq(companyPhotos.companyId, targetRow.companyId))
-        .orderBy(asc(companyPhotos.sortOrder)),
-      getBusyScheduleByUserId(userId),
-      getExistingApplicationForJob(userId, targetRow.id),
-    ])
-  );
+        .orderBy(asc(companyPhotos.sortOrder))
+    ),
+    getBusyScheduleByUserId(userId),
+    getExistingApplicationForJob(userId, targetRow.id),
+  ]);
 
   const companyRow = companyRows[0];
   if (!companyRow) {

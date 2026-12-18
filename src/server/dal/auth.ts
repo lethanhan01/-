@@ -73,12 +73,13 @@ export const getSessionUser = cache(async (): Promise<SessionAuthUser | null> =>
       claims.user_metadata && typeof claims.user_metadata === 'object'
         ? (claims.user_metadata as Record<string, unknown>)
         : {};
-    const emailConfirmedAt = userMetadata.email_verified === true ? 'verified' : null;
 
     return {
       id: claims.sub.trim(),
       email,
-      emailConfirmedAt,
+      // Never promote verifiedStudent from user-mutable JWT user_metadata on the claims fast path;
+      // authoritative email_confirmed_at is synced via getLiveSessionUser, signInAction, and /api/auth/callback.
+      emailConfirmedAt: null,
       userMetadata,
     };
   } catch {

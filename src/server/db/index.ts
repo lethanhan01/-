@@ -39,6 +39,8 @@ export function sanitizeDatabaseUrl(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl);
     parsed.searchParams.delete('pgbouncer');
+    parsed.searchParams.delete('sslmode');
+    parsed.searchParams.delete('ssl');
     return parsed.toString();
   } catch {
     return rawUrl;
@@ -50,12 +52,15 @@ export function resolvePgSslConfig(rawUrl: string): false | { rejectUnauthorized
     const parsed = new URL(rawUrl);
     const hostname = parsed.hostname.toLowerCase();
     const sslMode = parsed.searchParams.get('sslmode')?.toLowerCase();
+    const sslParam = parsed.searchParams.get('ssl')?.toLowerCase();
     if (
       hostname === 'localhost' ||
       hostname === '127.0.0.1' ||
       hostname === '::1' ||
       hostname === '[::1]' ||
-      sslMode === 'disable'
+      sslMode === 'disable' ||
+      sslParam === 'false' ||
+      sslParam === '0'
     ) {
       return false;
     }

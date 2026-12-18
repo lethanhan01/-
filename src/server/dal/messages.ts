@@ -184,26 +184,32 @@ async function loadHydratedThreadsForUser(
     activeContextJobs,
     contextCompanies,
     contextPosts,
-  ] = await withDbRetry(() =>
-    Promise.all([
-      db.select().from(profiles).where(inArray(profiles.id, peerIds)),
+  ] = await Promise.all([
+    withDbRetry(() => db.select().from(profiles).where(inArray(profiles.id, peerIds))),
+    withDbRetry(() =>
       db
         .select({ authorId: communityPosts.authorId })
         .from(communityPosts)
-        .where(and(inArray(communityPosts.authorId, peerIds), eq(communityPosts.type, 'review'))),
+        .where(and(inArray(communityPosts.authorId, peerIds), eq(communityPosts.type, 'review')))
+    ),
+    withDbRetry(() =>
       db
         .select()
         .from(chatMessages)
         .where(inArray(chatMessages.threadId, threadIds))
-        .orderBy(asc(chatMessages.sentAt)),
+        .orderBy(asc(chatMessages.sentAt))
+    ),
+    withDbRetry(() =>
       db
         .select()
         .from(chatThreadReads)
         .where(
           and(inArray(chatThreadReads.threadId, threadIds), eq(chatThreadReads.userId, userId))
-        ),
-      contextCompanyIds.length > 0
-        ? db
+        )
+    ),
+    contextCompanyIds.length > 0
+      ? withDbRetry(() =>
+          db
             .select({
               id: jobListings.id,
               companyId: jobListings.companyId,
@@ -214,15 +220,15 @@ async function loadHydratedThreadsForUser(
               and(inArray(jobListings.companyId, contextCompanyIds), gt(jobListings.expiresAt, now))
             )
             .orderBy(desc(jobListings.updatedAt))
-        : Promise.resolve([]),
-      includeContext && contextCompanyIds.length > 0
-        ? loadCompaniesWithPhotosByIds(contextCompanyIds, db)
-        : Promise.resolve([]),
-      includeContext && contextPostIds.length > 0
-        ? getCommunityPostsByIds(userId, contextPostIds)
-        : Promise.resolve([]),
-    ])
-  );
+        )
+      : Promise.resolve([]),
+    includeContext && contextCompanyIds.length > 0
+      ? loadCompaniesWithPhotosByIds(contextCompanyIds, db)
+      : Promise.resolve([]),
+    includeContext && contextPostIds.length > 0
+      ? getCommunityPostsByIds(userId, contextPostIds)
+      : Promise.resolve([]),
+  ]);
 
   const peerById = new Map(peerProfiles.map((profile) => [profile.id, profile]));
   const reviewedPeerIds = new Set(peerReviewRows.map((row) => row.authorId));

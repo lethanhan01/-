@@ -305,13 +305,13 @@ export async function getCommunityFeed(
   const db = getDb();
   const now = new Date();
 
-  const [posts, allCompanies, activeJobs, anchorZoneRows] = await withDbRetry(() =>
-    Promise.all([
-      queryHydratedCommunityPosts(
-        userId,
-        validCompanyId ? eq(communityPosts.companyId, validCompanyId) : undefined
-      ),
-      loadCompaniesWithPhotos(db),
+  const [posts, allCompanies, activeJobs, anchorZoneRows] = await Promise.all([
+    queryHydratedCommunityPosts(
+      userId,
+      validCompanyId ? eq(communityPosts.companyId, validCompanyId) : undefined
+    ),
+    loadCompaniesWithPhotos(db),
+    withDbRetry(() =>
       db
         .select({
           id: jobListings.id,
@@ -320,10 +320,10 @@ export async function getCommunityFeed(
         })
         .from(jobListings)
         .where(gt(jobListings.expiresAt, now))
-        .orderBy(desc(jobListings.updatedAt)),
-      db.select().from(anchorZones).orderBy(asc(anchorZones.label)),
-    ])
-  );
+        .orderBy(desc(jobListings.updatedAt))
+    ),
+    withDbRetry(() => db.select().from(anchorZones).orderBy(asc(anchorZones.label))),
+  ]);
 
   const jobIdByCompanyId: Record<string, string> = {};
   for (const job of activeJobs) {

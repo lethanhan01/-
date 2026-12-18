@@ -230,7 +230,7 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
     expect(profile.reputationPoints).toBe(40);
   });
 
-  it('parses JWT claims via getClaims() in getSessionUser without calling getUser()', async () => {
+  it('parses JWT claims via getClaims() in getSessionUser without calling getUser() or trusting user_metadata.email_verified', async () => {
     mockGetClaims.mockResolvedValueOnce({
       data: {
         claims: {
@@ -246,7 +246,7 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
     expect(user).toEqual({
       id: USER_A,
       email: 'minhanh@hust.edu.vn',
-      emailConfirmedAt: 'verified',
+      emailConfirmedAt: null,
       userMetadata: { full_name: 'Minh Anh', email_verified: true },
     });
     expect(mockGetClaims).toHaveBeenCalledTimes(1);
@@ -1886,5 +1886,34 @@ describe('DAL applications & profile guards', () => {
     expect(data.contextJobIdByCompanyId[COMPANY_1]).toBe(JOB_1);
     expect(communityPostQueries).toBe(2);
     expect(queriedTables).not.toContain(anchorZones);
+  });
+
+  it('does not amplify retries beyond 2 attempts when a leaf query fails persistently with 57014 inside getFilteredJobsForUser', async () => {
+    let anchorZoneAttempts = 0;
+    const timeoutErr = new Error('Failed query', { cause: { code: '57014' } });
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          if (table === anchorZones) {
+            anchorZoneAttempts += 1;
+            const failingChain: Record<string, unknown> = {
+              orderBy: vi.fn(() => Promise.reject(timeoutErr)),
+              where: vi.fn(() => failingChain),
+              limit: vi.fn(() => Promise.reject(timeoutErr)),
+              then: (_resolve: unknown, reject?: (err: unknown) => unknown) =>
+                Promise.reject(timeoutErr).then(_resolve as never, reject),
+            };
+            return failingChain;
+          }
+          return makeSelectChain([]);
+        }),
+      })),
+    });
+
+    await expect(getFilteredJobsForUser(USER_A, { zoneId: 'zone-bach-khoa-hn' })).rejects.toBe(
+      timeoutErr
+    );
+    expect(anchorZoneAttempts).toBe(2);
   });
 });
