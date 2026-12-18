@@ -198,8 +198,6 @@ export async function sendMessageAction(input: unknown): Promise<ActionResult<Ch
       return mapped;
     });
 
-    revalidatePath('/messages');
-
     return {
       ok: true,
       data: message,
@@ -248,9 +246,6 @@ export async function markThreadReadAction(threadId: unknown): Promise<ActionRes
         target: [chatThreadReads.threadId, chatThreadReads.userId],
         set: { lastReadAt: now },
       });
-
-    revalidatePath('/messages');
-    revalidatePath('/', 'layout');
 
     return {
       ok: true,

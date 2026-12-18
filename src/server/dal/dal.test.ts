@@ -1868,8 +1868,8 @@ describe('DAL applications & profile guards', () => {
           queriedTables.push(table);
           if (table === communityPosts) {
             communityPostQueries += 1;
-            if (fields && 'post' in fields) {
-              return makeSelectChain([hydratedPostRow]);
+            if (fields && 'title' in fields) {
+              return makeSelectChain([{ id: POST_1, title: hydratedPostRow.post.title }]);
             }
             return makeSelectChain([{ authorId: USER_B }]);
           }

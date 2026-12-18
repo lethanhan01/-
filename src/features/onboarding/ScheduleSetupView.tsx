@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { IconAlertCircle, IconCalendarTime, IconCheck } from '@tabler/icons-react';
 import { useRouter } from 'next/navigation';
 import {
@@ -80,11 +80,6 @@ export function ScheduleSetupView({ profile, initialBusySchedule }: ScheduleSetu
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const rangeCount = useMemo(
-    () => Object.values(busySchedule).reduce((count, minutes) => count + minutes.length, 0),
-    [busySchedule]
-  );
-
   const addRange = () => {
     setSubmitError(null);
     const startMinute = toMinute(start);
@@ -121,16 +116,6 @@ export function ScheduleSetupView({ profile, initialBusySchedule }: ScheduleSetu
 
   const handleComplete = async () => {
     setSubmitError(null);
-
-    if (rangeCount === 0) {
-      notifications.show({
-        title: 'Chưa chọn lịch',
-        message: 'Hãy thêm ít nhất một khung giờ bận để hệ thống tính giờ rảnh.',
-        color: 'danger',
-      });
-      return;
-    }
-
     setIsSubmitting(true);
     try {
       const blocks = busyMapToBlocks(busySchedule);

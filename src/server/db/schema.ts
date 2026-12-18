@@ -279,6 +279,7 @@ export const chatThreads = pgTable(
       table.participantBId,
       sql`COALESCE(${table.contextPostId}, '00000000-0000-0000-0000-000000000000'::uuid)`
     ),
+    index('chat_threads_participant_b_idx').on(table.participantBId),
   ]
 );
 

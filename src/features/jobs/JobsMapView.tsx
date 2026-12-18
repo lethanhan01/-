@@ -483,7 +483,7 @@ export function JobsMapView({
                     toggleFilters();
                   }
                 }}
-                width={420}
+                width={460}
                 position="bottom-end"
                 withArrow
                 trapFocus
@@ -509,82 +509,92 @@ export function JobsMapView({
                       color="success"
                     />
 
-                    <Grid gap="sm">
+                    <Grid gap="xs">
                       <Grid.Col span={{ base: 12, sm: 4 }}>
                         <Select
-                          label={
-                            locationSource === 'gps'
-                              ? 'Bán kính quanh vị trí hiện tại'
-                              : 'Bán kính quanh khu vực'
-                          }
+                          label="Bán kính"
                           value={radiusKm}
                           onChange={(v) => setRadiusKm(v ?? '0')}
+                          withCheckIcon={false}
+                          classNames={{ option: classes.filterSelectOption }}
                           data={[
-                            { value: '2', label: 'Trong vòng 2 km' },
-                            { value: '5', label: 'Trong vòng 5 km' },
-                            { value: '10', label: 'Trong vòng 10 km' },
-                            { value: '0', label: 'Toàn khu vực Hà Nội' },
+                            { value: '2', label: '≤ 2 km' },
+                            { value: '5', label: '≤ 5 km' },
+                            { value: '10', label: '≤ 10 km' },
+                            { value: '0', label: 'Toàn Hà Nội' },
                           ]}
                           allowDeselect={false}
                         />
                       </Grid.Col>
                       <Grid.Col span={{ base: 12, sm: 4 }}>
                         <Select
-                          label="Mức lương tối thiểu"
+                          label="Lương tối thiểu"
                           value={minWage}
                           onChange={(v) => setMinWage(v ?? '0')}
+                          withCheckIcon={false}
+                          classNames={{ option: classes.filterSelectOption }}
                           data={[
-                            { value: '0', label: 'Tất cả mức lương' },
-                            { value: '25000', label: 'Từ 25.000đ/giờ' },
-                            { value: '30000', label: 'Từ 30.000đ/giờ' },
-                            { value: '40000', label: 'Từ 40.000đ/giờ' },
+                            { value: '0', label: 'Tất cả' },
+                            { value: '25000', label: '≥ 25.000đ/h' },
+                            { value: '30000', label: '≥ 30.000đ/h' },
+                            { value: '40000', label: '≥ 40.000đ/h' },
                           ]}
                           allowDeselect={false}
                         />
                       </Grid.Col>
                       <Grid.Col span={{ base: 12, sm: 4 }}>
                         <Select
-                          label="Điểm uy tín cơ sở"
+                          label="Điểm uy tín"
                           value={minTrust}
                           onChange={(v) => setMinTrust(v ?? '0')}
+                          withCheckIcon={false}
+                          classNames={{ option: classes.filterSelectOption }}
                           data={[
-                            {
-                              value: '0',
-                              label: 'Tất cả (bao gồm tin cảnh báo)',
-                            },
-                            { value: '3.5', label: 'Từ 3.5 ★ trở lên' },
-                            { value: '4.5', label: 'Từ 4.5 ★ (Uy tín cao)' },
+                            { value: '0', label: 'Tất cả' },
+                            { value: '3.5', label: '≥ 3.5 ★' },
+                            { value: '4.5', label: '≥ 4.5 ★' },
                           ]}
                           allowDeselect={false}
                         />
                       </Grid.Col>
                     </Grid>
 
-                    <Group gap="xs" align="center" wrap="wrap">
+                    <Stack gap={6}>
                       <Text size="xs" fw={600} c="dimmed">
-                        Ca làm việc:
+                        Ca làm việc
                       </Text>
                       <Chip.Group
                         multiple
                         value={selectedPeriods}
                         onChange={(vals) => setSelectedPeriods(vals as ShiftPeriod[])}
                       >
-                        <Group gap="xs">
-                          <Chip value="morning" size="xs">
-                            Ca Sáng
-                          </Chip>
-                          <Chip value="afternoon" size="xs">
-                            Ca Chiều
-                          </Chip>
-                          <Chip value="evening" size="xs">
-                            Ca Tối
-                          </Chip>
-                          <Chip value="weekend" size="xs">
-                            Cuối tuần
-                          </Chip>
+                        <Group gap="xs" wrap="wrap">
+                          {(
+                            [
+                              { value: 'morning', label: 'Ca Sáng' },
+                              { value: 'afternoon', label: 'Ca Chiều' },
+                              { value: 'evening', label: 'Ca Tối' },
+                              { value: 'weekend', label: 'Cuối tuần' },
+                            ] as const
+                          ).map((shift) => (
+                            <Chip
+                              key={shift.value}
+                              value={shift.value}
+                              size="xs"
+                              variant="light"
+                              color="brand"
+                              radius="md"
+                              classNames={{
+                                iconWrapper: classes.shiftChipIcon,
+                                label: classes.shiftChipLabel,
+                              }}
+                            >
+                              {shift.label}
+                            </Chip>
+                          ))}
                         </Group>
                       </Chip.Group>
-                    </Group>
+                    </Stack>
                   </Stack>
                 </Popover.Dropdown>
               </Popover>

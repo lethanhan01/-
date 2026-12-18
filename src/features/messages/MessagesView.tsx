@@ -1,15 +1,18 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   IconArrowLeft,
   IconBuildingStore,
+  IconClock,
   IconIdBadge2,
+  IconRefresh,
   IconSearch,
   IconSend,
   IconShieldCheck,
+  IconTrash,
 } from '@tabler/icons-react';
 import {
   ActionIcon,
@@ -34,8 +37,8 @@ import { notifications } from '@mantine/notifications';
 import type {
   ChatMessage,
   ChatThread,
-  CommunityPost,
-  Company,
+  MessageContextCompany,
+  MessageContextPost,
   StudentProfile,
 } from '@/domain/types';
 import { formatDateVi, formatTimeVi } from '@/lib/format';
@@ -48,8 +51,8 @@ const PROFILE_CARD_GUARD_MS = 300;
 export interface MessagesViewProps {
   profile: StudentProfile;
   initialThreads: ChatThread[];
-  companies: Company[];
-  posts: CommunityPost[];
+  companies: MessageContextCompany[];
+  posts: MessageContextPost[];
   contextJobIdByCompanyId: Record<string, string>;
   initialThreadId?: string;
   initialTodayDateStr?: string;
@@ -80,42 +83,118 @@ function formatBubbleTime(iso: string): string {
   return formatTimeVi(date);
 }
 
-function mergeUniqueMessages(
-  existing: ChatMessage[],
+type OptimisticMessageStatus = 'sending' | 'sent' | 'failed';
+
+export interface ClientChatMessage extends ChatMessage {
+  clientTempId?: string;
+  status?: OptimisticMessageStatus;
+  errorMessage?: string;
+}
+
+interface ClientChatThread extends Omit<ChatThread, 'messages'> {
+  messages: ClientChatMessage[];
+}
+
+function isPendingMessage(msg: ClientChatMessage): boolean {
+  return msg.id.startsWith('temp-') || msg.status === 'sending' || msg.status === 'failed';
+}
+
+function createTempMessageId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `temp-${crypto.randomUUID()}`;
+  }
+  return `temp-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function nowMs(): number {
+  return Date.now();
+}
+
+function mergeServerMessages(
+  existing: ClientChatMessage[],
   incoming: ChatMessage[]
-): { merged: ChatMessage[]; added: ChatMessage[] } {
+): { merged: ClientChatMessage[]; added: ChatMessage[] } {
   if (incoming.length === 0) {
     return { merged: existing, added: [] };
   }
-  const seen = new Set(existing.map((m) => m.id));
+
+  const settled = existing.filter((m) => !isPendingMessage(m));
+  let pending = existing.filter((m) => isPendingMessage(m));
+  const seen = new Set(settled.map((m) => m.id));
   const added = incoming.filter((m) => !seen.has(m.id));
+
   if (added.length === 0) {
     return { merged: existing, added: [] };
   }
-  return { merged: [...existing, ...added], added };
+
+  for (const serverMsg of added) {
+    if (serverMsg.sender !== 'me') {
+      continue;
+    }
+    const matchIdx = pending.findIndex(
+      (p) =>
+        p.status === 'sending' &&
+        p.text.trim() === serverMsg.text.trim() &&
+        Boolean(p.profileCard) === Boolean(serverMsg.profileCard)
+    );
+    if (matchIdx !== -1) {
+      pending = [...pending.slice(0, matchIdx), ...pending.slice(matchIdx + 1)];
+    }
+  }
+
+  const settledAdded: ClientChatMessage[] = added.map((m) => ({ ...m, status: 'sent' }));
+  return {
+    merged: [...settled, ...settledAdded, ...pending],
+    added,
+  };
 }
 
-function ThreadListItem({
+function mergeThreadsPreservingPending(
+  incomingThreads: ChatThread[],
+  currentThreads: ClientChatThread[]
+): ClientChatThread[] {
+  const currentById = new Map(currentThreads.map((t) => [t.id, t]));
+  return incomingThreads.map((thread) => {
+    const existing = currentById.get(thread.id);
+    if (!existing) {
+      return thread;
+    }
+    const pending = existing.messages.filter((m) => isPendingMessage(m));
+    if (pending.length === 0) {
+      return thread;
+    }
+    const { merged } = mergeServerMessages(pending, thread.messages);
+    return {
+      ...thread,
+      messages: merged,
+    };
+  });
+}
+
+const ThreadListItem = memo(function ThreadListItem({
   thread,
   isActive,
   todayDateStr,
   onSelect,
 }: Readonly<{
-  thread: ChatThread;
+  thread: ClientChatThread;
   isActive: boolean;
   todayDateStr: string;
-  onSelect: () => void;
+  onSelect: (threadId: string) => void;
 }>) {
   const lastMsg = thread.messages.at(-1);
   const hasUnread = thread.unreadCount > 0;
-  const timeLabel = formatMessageTime(lastMsg?.sentAt, todayDateStr);
+  const timeLabel = useMemo(
+    () => formatMessageTime(lastMsg?.sentAt, todayDateStr),
+    [lastMsg?.sentAt, todayDateStr]
+  );
   const previewText = lastMsg
     ? lastMsg.text.trim() || (lastMsg.profileCard ? 'Đã gửi thẻ hồ sơ' : '')
     : 'Bắt đầu cuộc trò chuyện mới...';
 
   return (
     <UnstyledButton
-      onClick={onSelect}
+      onClick={() => onSelect(thread.id)}
       className={classes.threadItem}
       mod={{ active: isActive }}
       aria-current={isActive ? 'true' : undefined}
@@ -161,15 +240,33 @@ function ThreadListItem({
       </Group>
     </UnstyledButton>
   );
-}
+});
 
-function MessageBubble({ msg, showTime }: Readonly<{ msg: ChatMessage; showTime: boolean }>) {
+const MessageBubble = memo(function MessageBubble({
+  threadId,
+  msg,
+  showTime,
+  onRetry,
+  onRemove,
+}: Readonly<{
+  threadId: string;
+  msg: ClientChatMessage;
+  showTime: boolean;
+  onRetry?: (threadId: string, msg: ClientChatMessage) => void;
+  onRemove?: (threadId: string, tempId: string) => void;
+}>) {
   const isMe = msg.sender === 'me';
-  const timeText = formatBubbleTime(msg.sentAt);
+  const isSending = msg.status === 'sending';
+  const isFailed = msg.status === 'failed';
+  const timeText = useMemo(() => formatBubbleTime(msg.sentAt), [msg.sentAt]);
 
   return (
     <Stack gap={4} align={isMe ? 'flex-end' : 'flex-start'}>
-      <Box maw={{ base: '85%', sm: '72%' }} className={classes.bubble} mod={{ me: isMe }}>
+      <Box
+        maw={{ base: '85%', sm: '72%' }}
+        className={classes.bubble}
+        mod={{ me: isMe, sending: isSending, failed: isFailed }}
+      >
         <Stack gap="xs">
           {msg.text.trim() ? <Text size="sm">{msg.text}</Text> : null}
           {msg.profileCard ? (
@@ -198,14 +295,128 @@ function MessageBubble({ msg, showTime }: Readonly<{ msg: ChatMessage; showTime:
           ) : null}
         </Stack>
       </Box>
-      {showTime && timeText ? (
-        <Text size="xs" c="dimmed" className="app-tabular" px={4}>
-          {timeText}
-        </Text>
+
+      {isFailed ? (
+        <Group gap={6} align="center" justify="flex-end" px={4}>
+          <Text size="xs" c="danger">
+            {msg.errorMessage || 'Gửi thất bại'}
+          </Text>
+          {onRetry ? (
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              color="danger"
+              leftSection={<IconRefresh size={12} />}
+              onClick={() => onRetry(threadId, msg)}
+            >
+              Thử lại
+            </Button>
+          ) : null}
+          {onRemove ? (
+            <ActionIcon
+              size="xs"
+              variant="subtle"
+              color="neutral"
+              aria-label="Xóa tin nhắn lỗi"
+              onClick={() => onRemove(threadId, msg.clientTempId ?? msg.id)}
+            >
+              <IconTrash size={12} />
+            </ActionIcon>
+          ) : null}
+        </Group>
+      ) : null}
+
+      {!isFailed && (isSending || (showTime && timeText)) ? (
+        <Group gap={4} align="center" px={4}>
+          {isSending ? <IconClock size={12} /> : null}
+          <Text size="xs" c="dimmed" className="app-tabular">
+            {isSending ? 'Đang gửi...' : timeText}
+          </Text>
+        </Group>
       ) : null}
     </Stack>
   );
-}
+});
+
+const MessageComposer = memo(function MessageComposer({
+  profileFullName,
+  onSend,
+}: Readonly<{
+  profileFullName: string;
+  onSend: (textToSend: string, includeProfileCard: boolean) => void;
+}>) {
+  const [draft, setDraft] = useState('');
+  const draftRef = useRef(draft);
+  const lastProfileCardSentAtRef = useRef(0);
+
+  const submitDraft = (includeProfileCard = false) => {
+    const textToSend = draftRef.current.trim();
+    if (!textToSend && !includeProfileCard) {
+      return;
+    }
+    if (includeProfileCard && !textToSend) {
+      const now = nowMs();
+      if (now - lastProfileCardSentAtRef.current < PROFILE_CARD_GUARD_MS) {
+        return;
+      }
+      lastProfileCardSentAtRef.current = now;
+    }
+
+    draftRef.current = '';
+    setDraft('');
+    onSend(textToSend, includeProfileCard);
+  };
+
+  return (
+    <Stack gap="xs" className={classes.chatFooter}>
+      <Group justify="flex-start">
+        <Tooltip label={`Gửi thẻ hồ sơ của ${profileFullName}`}>
+          <Button
+            size="xs"
+            variant="light"
+            color="success"
+            radius="xl"
+            leftSection={<IconIdBadge2 size={14} />}
+            onClick={() => submitDraft(true)}
+          >
+            Gửi thẻ hồ sơ
+          </Button>
+        </Tooltip>
+      </Group>
+
+      <Group gap="xs" wrap="nowrap">
+        <TextInput
+          flex={1}
+          radius="xl"
+          placeholder="Nhập tin nhắn..."
+          value={draft}
+          onChange={(e) => {
+            const value = e.currentTarget.value;
+            draftRef.current = value;
+            setDraft(value);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.repeat) {
+              e.preventDefault();
+              submitDraft(false);
+            }
+          }}
+          classNames={{ input: classes.messageInput }}
+        />
+        <ActionIcon
+          variant="filled"
+          color="brand"
+          size="lg"
+          radius="xl"
+          aria-label="Gửi tin nhắn"
+          onClick={() => submitDraft(false)}
+        >
+          <IconSend size={16} />
+        </ActionIcon>
+      </Group>
+    </Stack>
+  );
+});
 
 export function MessagesView({
   profile,
@@ -220,7 +431,7 @@ export function MessagesView({
   const mounted = useMounted();
   const todayDateStr = initialTodayDateStr ?? (mounted ? formatDateVi(new Date()) : '');
   const [prevInitialThreads, setPrevInitialThreads] = useState<ChatThread[]>(initialThreads);
-  const [threads, setThreads] = useState<ChatThread[]>(initialThreads);
+  const [threads, setThreads] = useState<ClientChatThread[]>(initialThreads);
   const [filterMode, setFilterMode] = useState<'all' | 'unread' | 'reviewers'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [prevInitialThreadId, setPrevInitialThreadId] = useState<string | undefined>(
@@ -230,11 +441,7 @@ export function MessagesView({
     initialThreadId || initialThreads[0]?.id || ''
   );
   const [mobileShowChat, setMobileShowChat] = useState<boolean>(Boolean(initialThreadId));
-  const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
 
-  const draftRef = useRef(draft);
-  const lastProfileCardSentAtRef = useRef(0);
   const viewportRef = useRef<HTMLDivElement>(null);
   const prevThreadIdRef = useRef<string | undefined>(undefined);
   const latestSentAtRef = useRef<string | undefined>(undefined);
@@ -242,7 +449,7 @@ export function MessagesView({
 
   if (initialThreads !== prevInitialThreads) {
     setPrevInitialThreads(initialThreads);
-    setThreads(initialThreads);
+    setThreads((prev) => mergeThreadsPreservingPending(initialThreads, prev));
   }
 
   if (initialThreadId !== prevInitialThreadId) {
@@ -282,12 +489,12 @@ export function MessagesView({
   const activeUnreadCount = activeThread?.unreadCount ?? 0;
   const activeMessages = activeThread?.messages;
   const activeMessagesCount = activeMessages?.length ?? 0;
-  const activeLastSentAt = activeMessages?.at(-1)?.sentAt;
 
   useEffect(() => {
-    latestSentAtRef.current = activeLastSentAt;
-    knownMessageIdsRef.current = new Set((activeMessages ?? []).map((msg) => msg.id));
-  }, [activeLastSentAt, activeMessages]);
+    const serverMessages = (activeMessages ?? []).filter((msg) => !isPendingMessage(msg));
+    latestSentAtRef.current = serverMessages.at(-1)?.sentAt;
+    knownMessageIdsRef.current = new Set(serverMessages.map((msg) => msg.id));
+  }, [activeMessages]);
 
   useEffect(() => {
     if (!activeThreadId || activeUnreadCount <= 0) {
@@ -379,7 +586,7 @@ export function MessagesView({
             if (thread.id !== activeThreadId) {
               return thread;
             }
-            const { merged } = mergeUniqueMessages(thread.messages, newMessages);
+            const { merged } = mergeServerMessages(thread.messages, newMessages);
             return {
               ...thread,
               messages: merged,
@@ -388,6 +595,13 @@ export function MessagesView({
         );
 
         if (hasNewPeerMessage) {
+          setThreads((prev) =>
+            prev.map((thread) =>
+              thread.id === activeThreadId && thread.unreadCount > 0
+                ? { ...thread, unreadCount: 0 }
+                : thread
+            )
+          );
           void markThreadReadAction(activeThreadId);
         }
       } catch (error) {
@@ -428,80 +642,223 @@ export function MessagesView({
     : undefined;
   const contextJobId = contextCompany ? contextJobIdByCompanyId[contextCompany.id] : undefined;
 
-  const handleSelectThread = (threadId: string) => {
-    setSelectedThreadId(threadId);
-    setMobileShowChat(true);
-    router.replace(`/messages?threadId=${threadId}`, { scroll: false });
-  };
+  const handleSelectThread = useCallback(
+    (threadId: string) => {
+      setSelectedThreadId(threadId);
+      setMobileShowChat(true);
+      router.replace(`/messages?threadId=${threadId}`, { scroll: false });
+    },
+    [router]
+  );
 
-  const handleSend = async (includeProfileCard = false) => {
-    if (!activeThread || sending) {
-      return;
-    }
-    const rawText = draftRef.current;
-    const textToSend = rawText.trim();
-    if (!textToSend && !includeProfileCard) {
-      return;
-    }
-    if (includeProfileCard && !textToSend) {
-      const now = Date.now();
-      if (now - lastProfileCardSentAtRef.current < PROFILE_CARD_GUARD_MS) {
+  const dispatchSend = useCallback(
+    async (params: {
+      threadId: string;
+      tempId: string;
+      text: string;
+      includeProfileCard: boolean;
+    }) => {
+      const { threadId, tempId, text, includeProfileCard } = params;
+
+      try {
+        const result = await sendMessageAction({
+          threadId,
+          text,
+          includeProfileCard,
+        });
+
+        if (!result.ok) {
+          setThreads((prev) =>
+            prev.map((thread) => {
+              if (thread.id !== threadId) {
+                return thread;
+              }
+              return {
+                ...thread,
+                messages: thread.messages.map((msg) =>
+                  msg.clientTempId === tempId || msg.id === tempId
+                    ? { ...msg, status: 'failed' as const, errorMessage: result.error }
+                    : msg
+                ),
+              };
+            })
+          );
+          notifications.show({
+            title: 'Không thể gửi tin nhắn',
+            message: result.error,
+            color: 'danger',
+          });
+          return;
+        }
+
+        const confirmed = result.data;
+        knownMessageIdsRef.current.add(confirmed.id);
+        if (!latestSentAtRef.current || confirmed.sentAt > latestSentAtRef.current) {
+          latestSentAtRef.current = confirmed.sentAt;
+        }
+
+        setThreads((prev) =>
+          prev.map((thread) => {
+            if (thread.id !== threadId) {
+              return thread;
+            }
+            const alreadySynced = thread.messages.some((msg) => msg.id === confirmed.id);
+            if (alreadySynced) {
+              return {
+                ...thread,
+                messages: thread.messages.filter(
+                  (msg) => msg.clientTempId !== tempId && msg.id !== tempId
+                ),
+              };
+            }
+            const hasTemp = thread.messages.some(
+              (msg) => msg.clientTempId === tempId || msg.id === tempId
+            );
+            if (hasTemp) {
+              return {
+                ...thread,
+                messages: thread.messages.map((msg) =>
+                  msg.clientTempId === tempId || msg.id === tempId
+                    ? { ...confirmed, status: 'sent' as const }
+                    : msg
+                ),
+              };
+            }
+            return {
+              ...thread,
+              messages: [...thread.messages, { ...confirmed, status: 'sent' as const }],
+            };
+          })
+        );
+      } catch {
+        const errorMessage = 'Đã có lỗi kết nối. Vui lòng thử lại.';
+        setThreads((prev) =>
+          prev.map((thread) => {
+            if (thread.id !== threadId) {
+              return thread;
+            }
+            return {
+              ...thread,
+              messages: thread.messages.map((msg) =>
+                msg.clientTempId === tempId || msg.id === tempId
+                  ? { ...msg, status: 'failed' as const, errorMessage }
+                  : msg
+              ),
+            };
+          })
+        );
+        notifications.show({
+          title: 'Không thể gửi tin nhắn',
+          message: errorMessage,
+          color: 'danger',
+        });
+      }
+    },
+    []
+  );
+
+  const handleSend = useCallback(
+    (textToSend: string, includeProfileCard: boolean) => {
+      if (!activeThreadId) {
         return;
       }
-      lastProfileCardSentAtRef.current = now;
-    }
 
-    const threadId = activeThread.id;
-    draftRef.current = '';
-    setDraft('');
-    setSending(true);
+      const threadId = activeThreadId;
+      const tempId = createTempMessageId();
+      const optimisticMessage: ClientChatMessage = {
+        id: tempId,
+        clientTempId: tempId,
+        sender: 'me',
+        senderId: profile.id,
+        text: textToSend || 'Mình gửi thẻ hồ sơ cá nhân để tiện trao đổi nhé!',
+        sentAt: new Date().toISOString(),
+        status: 'sending',
+        ...(includeProfileCard
+          ? {
+              profileCard: {
+                fullName: profile.fullName,
+                university: profile.university,
+                major: profile.major,
+                yearLabel: profile.yearLabel,
+                skills: [...profile.skills],
+                reputationPoints: profile.reputationPoints,
+              },
+            }
+          : {}),
+      };
 
-    try {
-      const result = await sendMessageAction({
+      setThreads((prev) =>
+        prev.map((thread) =>
+          thread.id === threadId
+            ? { ...thread, messages: [...thread.messages, optimisticMessage] }
+            : thread
+        )
+      );
+
+      void dispatchSend({
         threadId,
+        tempId,
         text: textToSend,
         includeProfileCard,
       });
+    },
+    [
+      activeThreadId,
+      dispatchSend,
+      profile.fullName,
+      profile.id,
+      profile.major,
+      profile.reputationPoints,
+      profile.skills,
+      profile.university,
+      profile.yearLabel,
+    ]
+  );
 
-      if (!result.ok) {
-        if (textToSend) {
-          draftRef.current = rawText;
-          setDraft(rawText);
-        }
-        notifications.show({
-          title: 'Không thể gửi tin nhắn',
-          message: result.error,
-          color: 'danger',
-        });
-        return;
-      }
-
+  const handleRetryMessage = useCallback(
+    (threadId: string, msg: ClientChatMessage) => {
+      const tempId = msg.clientTempId ?? msg.id;
       setThreads((prev) =>
         prev.map((thread) => {
           if (thread.id !== threadId) {
             return thread;
           }
-          const { merged } = mergeUniqueMessages(thread.messages, [result.data]);
           return {
             ...thread,
-            messages: merged,
+            messages: thread.messages.map((m) =>
+              m.clientTempId === tempId || m.id === tempId
+                ? { ...m, status: 'sending' as const, errorMessage: undefined }
+                : m
+            ),
           };
         })
       );
-    } catch {
-      if (textToSend) {
-        draftRef.current = rawText;
-        setDraft(rawText);
-      }
-      notifications.show({
-        title: 'Không thể gửi tin nhắn',
-        message: 'Đã có lỗi kết nối. Vui lòng thử lại.',
-        color: 'danger',
+      void dispatchSend({
+        threadId,
+        tempId,
+        text:
+          msg.profileCard && msg.text === 'Mình gửi thẻ hồ sơ cá nhân để tiện trao đổi nhé!'
+            ? ''
+            : msg.text,
+        includeProfileCard: Boolean(msg.profileCard),
       });
-    } finally {
-      setSending(false);
-    }
-  };
+    },
+    [dispatchSend]
+  );
+
+  const handleRemoveFailedMessage = useCallback((threadId: string, tempId: string) => {
+    setThreads((prev) =>
+      prev.map((thread) => {
+        if (thread.id !== threadId) {
+          return thread;
+        }
+        return {
+          ...thread,
+          messages: thread.messages.filter((m) => m.clientTempId !== tempId && m.id !== tempId),
+        };
+      })
+    );
+  }, []);
 
   return (
     <Paper withBorder radius="lg" className={classes.splitShell}>
@@ -567,7 +924,7 @@ export function MessagesView({
                   thread={thread}
                   isActive={activeThread?.id === thread.id}
                   todayDateStr={todayDateStr}
-                  onSelect={() => handleSelectThread(thread.id)}
+                  onSelect={handleSelectThread}
                 />
               ))
             )}
@@ -672,66 +1029,22 @@ export function MessagesView({
                   activeThread.messages.map((msg, index) => {
                     const nextMsg = activeThread.messages[index + 1];
                     const showTime = !nextMsg || nextMsg.sender !== msg.sender;
-                    return <MessageBubble key={msg.id} msg={msg} showTime={showTime} />;
+                    return (
+                      <MessageBubble
+                        key={msg.id}
+                        threadId={activeThread.id}
+                        msg={msg}
+                        showTime={showTime}
+                        onRetry={msg.status === 'failed' ? handleRetryMessage : undefined}
+                        onRemove={msg.status === 'failed' ? handleRemoveFailedMessage : undefined}
+                      />
+                    );
                   })
                 )}
               </Stack>
             </ScrollArea>
 
-            <Stack gap="xs" className={classes.chatFooter}>
-              <Group justify="flex-start">
-                <Tooltip label={`Gửi thẻ hồ sơ của ${profile.fullName}`}>
-                  <Button
-                    size="xs"
-                    variant="light"
-                    color="success"
-                    radius="xl"
-                    leftSection={<IconIdBadge2 size={14} />}
-                    disabled={sending}
-                    onClick={() => {
-                      void handleSend(true);
-                    }}
-                  >
-                    Gửi thẻ hồ sơ
-                  </Button>
-                </Tooltip>
-              </Group>
-
-              <Group gap="xs" wrap="nowrap">
-                <TextInput
-                  flex={1}
-                  radius="xl"
-                  placeholder="Nhập tin nhắn..."
-                  value={draft}
-                  disabled={sending}
-                  onChange={(e) => {
-                    const value = e.currentTarget.value;
-                    draftRef.current = value;
-                    setDraft(value);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.repeat) {
-                      e.preventDefault();
-                      void handleSend(false);
-                    }
-                  }}
-                  classNames={{ input: classes.messageInput }}
-                />
-                <ActionIcon
-                  variant="filled"
-                  color="brand"
-                  size="lg"
-                  radius="xl"
-                  aria-label="Gửi tin nhắn"
-                  loading={sending}
-                  onClick={() => {
-                    void handleSend(false);
-                  }}
-                >
-                  <IconSend size={16} />
-                </ActionIcon>
-              </Group>
-            </Stack>
+            <MessageComposer profileFullName={profile.fullName} onSend={handleSend} />
           </>
         ) : (
           <Stack align="center" justify="center" h="100%" p="xl">

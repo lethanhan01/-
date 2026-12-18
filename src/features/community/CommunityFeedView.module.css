@@ -11,10 +11,20 @@
 
 .evidenceButton {
   display: block;
+  width: 100%;
   border-radius: var(--mantine-radius-sm);
+  overflow: hidden;
 
   &:focus-visible {
     outline: rem(2px) solid var(--mantine-primary-color-filled);
     outline-offset: rem(2px);
   }
+}
+
+.mediaThumb4x3 {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  object-position: center;
 }

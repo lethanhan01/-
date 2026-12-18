@@ -168,9 +168,9 @@ function EvidenceImageUploader({
             <Box key={img.id} pos="relative">
               <Image
                 src={img.previewUrl}
-                h={72}
                 radius="sm"
                 fit="cover"
+                className={classes.previewThumb4x3}
                 alt={`Minh chứng ${idx + 1}`}
               />
               <ActionIcon

@@ -1,0 +1,58 @@
+.modalContent {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.modalBody {
+  padding: 0;
+}
+
+.lightboxFrame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 90vw;
+  max-height: 90vh;
+}
+
+.lightboxImage {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 90vw;
+  max-height: 90vh;
+  object-fit: contain;
+  border-radius: var(--mantine-radius-md);
+}
+
+.closeButton {
+  position: absolute;
+  top: var(--mantine-spacing-xs);
+  right: var(--mantine-spacing-xs);
+  z-index: 2;
+}
+
+.navPrev {
+  position: absolute;
+  left: var(--mantine-spacing-xs);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+}
+
+.navNext {
+  position: absolute;
+  right: var(--mantine-spacing-xs);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+}
+
+.counterBadge {
+  position: absolute;
+  bottom: var(--mantine-spacing-xs);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+}

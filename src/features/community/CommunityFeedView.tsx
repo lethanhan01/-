@@ -25,7 +25,6 @@ import {
   Divider,
   Group,
   Image,
-  Modal,
   Paper,
   Rating,
   Select,
@@ -39,6 +38,7 @@ import {
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
+import { ImageLightboxModal } from '@/components/Modals/ImageLightboxModal';
 import { type ComposerMode, PostComposerModal } from '@/components/Modals/PostComposerModal';
 import { PHOTO_FALLBACK } from '@/domain/constants';
 import {
@@ -126,7 +126,7 @@ function CommunityPostCard({
   onSendComment: () => void;
   onToggleHelpful: () => void;
   onMessageAuthor: () => void;
-  onZoomImage: (url: string) => void;
+  onZoomImage: (images: string[], index: number) => void;
 }>) {
   return (
     <Card p="md" className={classes.postCard} mod={{ focused: isFocused }}>
@@ -234,16 +234,16 @@ function CommunityPostCard({
             {post.evidenceImages.map((imgUrl, idx) => (
               <UnstyledButton
                 key={`${imgUrl.slice(0, 48)}-${imgUrl.slice(-16)}-${idx}`}
-                onClick={() => onZoomImage(imgUrl)}
+                onClick={() => onZoomImage(post.evidenceImages, idx)}
                 className={classes.evidenceButton}
                 aria-label={`Phóng to ảnh minh chứng ${idx + 1}`}
               >
                 <Image
                   src={imgUrl}
                   fallbackSrc={PHOTO_FALLBACK}
-                  h={120}
                   radius="sm"
                   fit="cover"
+                  className={classes.mediaThumb4x3}
                   alt={`Ảnh minh chứng ${idx + 1}`}
                 />
               </UnstyledButton>
@@ -357,7 +357,10 @@ export function CommunityFeedView({
   const [sendingCommentPostId, setSendingCommentPostId] = useState<string | null>(null);
   const [togglingHelpfulPostId, setTogglingHelpfulPostId] = useState<string | null>(null);
   const [messagingPostId, setMessagingPostId] = useState<string | null>(null);
-  const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
+  const [lightboxState, setLightboxState] = useState<{
+    images: string[];
+    index: number;
+  } | null>(null);
 
   if (initialPosts !== prevInitialPosts) {
     setPrevInitialPosts(initialPosts);
@@ -689,7 +692,7 @@ export function CommunityFeedView({
               onMessageAuthor={() => {
                 void handleMessageAuthor(post);
               }}
-              onZoomImage={setZoomImageUrl}
+              onZoomImage={(images, index) => setLightboxState({ images, index })}
             />
           ))
         )}
@@ -704,16 +707,13 @@ export function CommunityFeedView({
         initialMode={composerMode}
       />
 
-      <Modal
-        opened={Boolean(zoomImageUrl)}
-        onClose={() => setZoomImageUrl(null)}
-        size="lg"
-        title="Ảnh minh chứng thực tế"
-      >
-        {zoomImageUrl ? (
-          <Image src={zoomImageUrl} fallbackSrc={PHOTO_FALLBACK} radius="md" alt="Ảnh phóng to" />
-        ) : null}
-      </Modal>
+      <ImageLightboxModal
+        opened={Boolean(lightboxState)}
+        images={lightboxState?.images ?? []}
+        initialIndex={lightboxState?.index ?? 0}
+        altPrefix="Ảnh minh chứng thực tế"
+        onClose={() => setLightboxState(null)}
+      />
     </Stack>
   );
 }

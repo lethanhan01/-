@@ -197,6 +197,18 @@ export interface ChatMessage {
   profileCard?: ProfileCardSnapshot;
 }
 
+export interface MessageContextCompany {
+  id: string;
+  name: string;
+  trustScore: number;
+  reviewCount: number;
+}
+
+export interface MessageContextPost {
+  id: string;
+  title: string;
+}
+
 export interface ChatThread {
   id: string;
   peerId: string;
