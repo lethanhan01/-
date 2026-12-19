@@ -8,6 +8,7 @@ import {
   createReviewPostSchema,
   uuidSchema,
 } from '@/domain/schemas';
+import { CACHE_TAGS, invalidateCacheTag } from '@/server/cache/dataCache';
 import { requireOnboardedUser } from '@/server/dal/auth';
 import { recomputeCompanyTrustScore } from '@/server/dal/community';
 import { NotFoundError } from '@/server/dal/errors';
@@ -111,6 +112,7 @@ export async function createPostAction(input: unknown): Promise<ActionResult<{ p
         return created.id;
       });
 
+      invalidateCacheTag(CACHE_TAGS.COMPANIES_DIRECTORY);
       revalidatePath('/community');
       revalidatePath('/');
       revalidatePath('/profile');
@@ -184,6 +186,9 @@ export async function createPostAction(input: unknown): Promise<ActionResult<{ p
       return created.id;
     });
 
+    if (parsed.data.companyId) {
+      invalidateCacheTag(CACHE_TAGS.COMPANIES_DIRECTORY);
+    }
     revalidatePath('/community');
     revalidatePath('/');
     revalidatePath('/profile');
@@ -202,7 +207,7 @@ export async function addCommentAction(
   input: unknown
 ): Promise<ActionResult<{ commentId: string }>> {
   try {
-    const { user } = await requireOnboardedUser({ mode: 'throw' });
+    const { user } = await requireOnboardedUser({ mode: 'throw', verification: 'claims' });
     const parsed = addCommentWithPostIdSchema.safeParse(input);
     if (!parsed.success) {
       return validationErrorResult(parsed.error);
@@ -245,7 +250,7 @@ export async function toggleHelpfulAction(
   postId: unknown
 ): Promise<ActionResult<{ helpfulByMe: boolean; helpfulCount: number }>> {
   try {
-    const { user } = await requireOnboardedUser({ mode: 'throw' });
+    const { user } = await requireOnboardedUser({ mode: 'throw', verification: 'claims' });
     const parsed = uuidSchema.safeParse(postId);
     if (!parsed.success) {
       return validationErrorResult(parsed.error);

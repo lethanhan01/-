@@ -24,15 +24,14 @@ const globalForDb = globalThis as typeof globalThis & {
   __parttimeJobsDbCache?: CachedDbState;
 };
 
-let prodPool: Pool | undefined;
-let prodDb: AppDatabase | undefined;
+const prodCache: CachedDbState = {};
 
 function getCacheTarget(): CachedDbState {
   if (process.env.NODE_ENV !== 'production') {
     globalForDb.__parttimeJobsDbCache ??= {};
     return globalForDb.__parttimeJobsDbCache;
   }
-  return { pool: prodPool, db: prodDb };
+  return prodCache;
 }
 
 export function sanitizeDatabaseUrl(rawUrl: string): string {
@@ -70,12 +69,25 @@ export function resolvePgSslConfig(rawUrl: string): false | { rejectUnauthorized
   }
 }
 
+function resolvePoolMax(env: NodeJS.ProcessEnv): number {
+  const rawMax = env.DB_POOL_MAX?.trim();
+  if (rawMax && /^\d+$/.test(rawMax)) {
+    const parsed = Number(rawMax);
+    if (parsed >= 1 && parsed <= 50) {
+      return parsed;
+    }
+  }
+  // shortcut: max=3 connections per Vercel isolate on Supavisor port 6543, tune via DB_POOL_MAX when scaling Supabase compute
+  return env.VERCEL ? 3 : 10;
+}
+
 export function getPgPoolOptions(
-  nodeEnv: string = process.env.NODE_ENV ?? 'development'
+  nodeEnv: string = process.env.NODE_ENV ?? 'development',
+  env: NodeJS.ProcessEnv = process.env
 ): PgPoolOptions {
   const isProd = nodeEnv === 'production';
   return {
-    max: 10,
+    max: resolvePoolMax(env),
     idleTimeoutMillis: isProd ? 20_000 : 60_000,
     connectionTimeoutMillis: 10_000,
     query_timeout: 15_000,
@@ -102,12 +114,7 @@ export function getPool(): Pool {
     console.error('[db] Unexpected idle client error:', err.message);
   });
 
-  if (process.env.NODE_ENV !== 'production') {
-    cache.pool = pool;
-  } else {
-    prodPool = pool;
-  }
-
+  cache.pool = pool;
   return pool;
 }
 
@@ -118,13 +125,7 @@ export function getDb(): AppDatabase {
   }
 
   const instance = drizzle(getPool(), { schema });
-
-  if (process.env.NODE_ENV !== 'production') {
-    cache.db = instance;
-  } else {
-    prodDb = instance;
-  }
-
+  cache.db = instance;
   return instance;
 }
 

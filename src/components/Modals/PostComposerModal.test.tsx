@@ -242,6 +242,76 @@ describe('PostComposerModal', () => {
     expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
   });
 
+  it('uploads multiple evidence images in parallel and revokes fallback blob URLs on remove/unmount', async () => {
+    const user = userEvent.setup();
+    const createObjectUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValueOnce('blob:evidence-1')
+      .mockReturnValueOnce('blob:evidence-2');
+    const revokeObjectUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    const signResolvers: Array<(response: Response) => void> = [];
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/uploads/sign') {
+        return new Promise<Response>((resolve) => {
+          signResolvers.push(resolve);
+        });
+      }
+      return new Response(null, { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { unmount } = renderModal({ prefillCompanyId: COMPANY_1_ID });
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement | null;
+    expect(fileInput).not.toBeNull();
+
+    const file1 = new File(['png-1'], 'ev-1.png', { type: 'image/png' });
+    const file2 = new File(['png-2'], 'ev-2.png', { type: 'image/png' });
+    const uploadPromise = user.upload(fileInput!, [file1, file2]);
+
+    // Both sign requests must start concurrently before either resolves
+    await waitFor(() => {
+      expect(signResolvers).toHaveLength(2);
+    });
+
+    signResolvers[0]?.(
+      new Response(
+        JSON.stringify({
+          path: 'user-1/ev-1.png',
+          signedUrl: 'https://storage.supabase.co/upload/signed/ev-1.png',
+          token: 'tok-1',
+          publicUrl: null,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    signResolvers[1]?.(
+      new Response(
+        JSON.stringify({
+          path: 'user-1/ev-2.png',
+          signedUrl: 'https://storage.supabase.co/upload/signed/ev-2.png',
+          token: 'tok-2',
+          publicUrl: null,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    await uploadPromise;
+    expect(await screen.findByText('2/3 ảnh')).toBeInTheDocument();
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(2);
+
+    await user.click(screen.getByRole('button', { name: 'Xóa ảnh minh chứng 1' }));
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:evidence-1');
+
+    unmount();
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:evidence-2');
+
+    createObjectUrlSpy.mockRestore();
+    revokeObjectUrlSpy.mockRestore();
+  });
+
   it('submits Q&A post via createPostAction with type question', async () => {
     const user = userEvent.setup();
     const { onClose, onCreated } = renderModal({ initialMode: 'qa' });

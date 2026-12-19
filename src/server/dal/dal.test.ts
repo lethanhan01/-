@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { StudentAnchorZone } from '@/domain/types';
 import {
   anchorZones,
   applications,
@@ -19,10 +18,6 @@ import {
 } from '@/server/db/schema';
 
 const TEST_UNIVERSITY = 'Đại học Bách khoa Hà Nội';
-const TEST_ANCHOR_ZONES: StudentAnchorZone[] = [
-  { id: 'zone-bach-khoa-hn', label: 'Đại học Bách khoa Hà Nội', lat: 21.0056, lng: 105.8431 },
-  { id: 'zone-cau-giay-hn', label: 'Xuân Thủy - Cầu Giấy', lat: 21.0368, lng: 105.7825 },
-];
 
 vi.mock('server-only', () => ({}));
 
@@ -63,9 +58,19 @@ import {
   requireAuth,
   requireOnboardedUser,
 } from './auth';
-import { getCommunityFeed, recomputeCompanyTrustScore } from './community';
+import {
+  getCommunityFeed,
+  getPaginatedCommunityPosts,
+  loadCompanyDirectory,
+  recomputeCompanyTrustScore,
+} from './community';
 import { ForbiddenError, NotFoundError, UnauthorizedError } from './errors';
-import { getFilteredJobsForUser, getJobApplyDataById, getJobDetailById } from './jobs';
+import {
+  computeGeoBoundingBox,
+  getFilteredJobsForUser,
+  getJobApplyDataById,
+  getJobDetailById,
+} from './jobs';
 import {
   canonicalizeParticipantPair,
   computeUnreadCount,
@@ -74,7 +79,12 @@ import {
   getThreadsForUser,
   getUnreadMessagesCount,
 } from './messages';
-import { getAnchorZones, getBusyScheduleByUserId, getUserActivityHistory } from './profile';
+import {
+  getAnchorZones,
+  getBusyBlocksByUserId,
+  getBusyScheduleByUserId,
+  getUserActivityHistory,
+} from './profile';
 
 const USER_A = '11111111-1111-4111-8111-111111111111';
 const USER_B = '22222222-2222-4222-8222-222222222222';
@@ -87,13 +97,36 @@ const POST_1 = '88888888-8888-4888-8888-888888888888';
 const POST_2 = '99999999-9999-4999-8999-999999999999';
 const POST_3 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
+function makeJoinedListingRows(
+  listings: Array<Record<string, unknown>>,
+  companyList: Array<Record<string, unknown>>
+) {
+  const byId = new Map(companyList.map((c) => [c.id, c]));
+  return listings
+    .map((job) => {
+      const company = byId.get(job.companyId);
+      return company ? { job, company } : null;
+    })
+    .filter((entry): entry is { job: Record<string, unknown>; company: Record<string, unknown> } =>
+      Boolean(entry)
+    );
+}
+
 function makeSelectChain(rows: unknown[]) {
+  const limited = {
+    offset: vi.fn(() => Promise.resolve(rows)),
+    then: (resolve: (value: unknown[]) => unknown, reject?: (err: unknown) => unknown) =>
+      Promise.resolve(rows).then(resolve, reject),
+  };
   const chain: Record<string, unknown> = {
     where: vi.fn(() => chain),
     innerJoin: vi.fn(() => chain),
     leftJoin: vi.fn(() => chain),
     orderBy: vi.fn(() => chain),
-    limit: vi.fn(() => Promise.resolve(rows)),
+    groupBy: vi.fn(() => chain),
+    // subquery alias used by window-function queries; exposes the same columns the DAL reads
+    as: vi.fn(() => ({ id: chatMessages.id, rank: chatMessages.sentAt })),
+    limit: vi.fn(() => limited),
     then: (resolve: (value: unknown[]) => unknown, reject?: (err: unknown) => unknown) =>
       Promise.resolve(rows).then(resolve, reject),
   };
@@ -559,7 +592,16 @@ describe('DAL jobs (Review Focus #1: malformed UUID never touches Postgres)', ()
 
     mockGetDb.mockReturnValue({
       select: vi.fn(() => ({
-        from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
+        from: vi.fn((table: unknown) =>
+          makeSelectChain(
+            table === jobListings
+              ? makeJoinedListingRows(
+                  (tableRows.get(jobListings) as Array<Record<string, unknown>>) ?? [],
+                  (tableRows.get(companies) as Array<Record<string, unknown>>) ?? []
+                )
+              : (tableRows.get(table) ?? [])
+          )
+        ),
       })),
     });
 
@@ -571,9 +613,11 @@ describe('DAL jobs (Review Focus #1: malformed UUID never touches Postgres)', ()
       search: 'barista',
     });
 
-    expect(result.dedupeStats.expiredHiddenCount).toBe(1);
     expect(result.items).toHaveLength(1);
     expect(result.items[0].job.id).toBe(JOB_1);
+    expect('description' in result.items[0].job).toBe(false);
+    expect('editHistory' in result.items[0].job).toBe(false);
+    expect('photos' in result.items[0].company).toBe(false);
     expect(result.items[0].matchPercent).toBe(50);
     expect(result.anchorPoint).toEqual({
       label: 'KTX Bách Khoa',
@@ -643,7 +687,16 @@ describe('DAL jobs (Review Focus #1: malformed UUID never touches Postgres)', ()
 
     mockGetDb.mockReturnValue({
       select: vi.fn(() => ({
-        from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
+        from: vi.fn((table: unknown) =>
+          makeSelectChain(
+            table === jobListings
+              ? makeJoinedListingRows(
+                  (tableRows.get(jobListings) as Array<Record<string, unknown>>) ?? [],
+                  (tableRows.get(companies) as Array<Record<string, unknown>>) ?? []
+                )
+              : (tableRows.get(table) ?? [])
+          )
+        ),
       })),
     });
 
@@ -765,7 +818,16 @@ describe('DAL jobs (Review Focus #1: malformed UUID never touches Postgres)', ()
 
     mockGetDb.mockReturnValue({
       select: vi.fn(() => ({
-        from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
+        from: vi.fn((table: unknown) =>
+          makeSelectChain(
+            table === jobListings
+              ? makeJoinedListingRows(
+                  (tableRows.get(jobListings) as Array<Record<string, unknown>>) ?? [],
+                  (tableRows.get(companies) as Array<Record<string, unknown>>) ?? []
+                )
+              : (tableRows.get(table) ?? [])
+          )
+        ),
       })),
     });
 
@@ -789,6 +851,99 @@ describe('DAL jobs (Review Focus #1: malformed UUID never touches Postgres)', ()
       origin: { lat: 21.0368, lng: 105.7825 },
     });
     expect(allSorted.items.map((item) => item.job.id)).toEqual([JOB_2, JOB_1]);
+  });
+
+  it('keeps boundary jobs (~9.98km inside 10km radius) in computeGeoBoundingBox and preserves duplicateCount/mergedSources across minWage filters', async () => {
+    const origin = { lat: 21.0056, lng: 105.8431 };
+    // ~9.98km due North (~0.08976 deg lat)
+    const boundaryLat = origin.lat + 9.98 / 111.195;
+    const box = computeGeoBoundingBox(origin.lat, origin.lng, 10);
+    expect(boundaryLat).toBeGreaterThanOrEqual(box.minLat);
+    expect(boundaryLat).toBeLessThanOrEqual(box.maxLat);
+
+    const now = new Date('2026-12-17T08:00:00.000Z');
+    const older = new Date('2026-12-16T08:00:00.000Z');
+    const future = new Date(Date.now() + 86_400_000 * 7);
+
+    const companyRow = {
+      id: COMPANY_1,
+      name: 'Highlands Rìa Bán Kính',
+      category: 'F&B',
+      address: 'Đông Anh',
+      district: 'Đông Anh',
+      lat: boundaryLat,
+      lng: origin.lng,
+      trustScore: 4.7,
+      reviewCount: 5,
+      mapVerified: true,
+      businessLicenseCode: null,
+      businessLicenseVerified: true,
+      warningFlag: null,
+    };
+
+    const joinedRows = [
+      {
+        job: {
+          id: JOB_1,
+          dedupeKey: 'dup-wage-upgrade',
+          companyId: COMPANY_1,
+          title: 'Barista (Bản cũ 28k)',
+          hourlyWageVnd: 28000,
+          payCycle: 'Theo tháng',
+          sourceName: 'Group SV',
+          status: 'new' as const,
+          postedAt: older,
+          updatedAt: older,
+          expiresAt: future,
+        },
+        company: companyRow,
+      },
+      {
+        job: {
+          id: JOB_2,
+          dedupeKey: 'dup-wage-upgrade',
+          companyId: COMPANY_1,
+          title: 'Barista (Bản mới 32k)',
+          hourlyWageVnd: 32000,
+          payCycle: 'Theo tháng',
+          sourceName: 'Fanpage Chính thức',
+          status: 'urgent' as const,
+          postedAt: older,
+          updatedAt: now,
+          expiresAt: future,
+        },
+        company: companyRow,
+      },
+    ];
+
+    const queriedTables: unknown[] = [];
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          queriedTables.push(table);
+          if (table === jobListings) {
+            return makeSelectChain(joinedRows);
+          }
+          return makeSelectChain([]);
+        }),
+      })),
+    });
+
+    const res = await getFilteredJobsForUser(USER_A, {
+      origin,
+      radiusKm: 10,
+      minWage: 30000,
+      anchorPointPromise: Promise.resolve(null),
+    });
+
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0].job.id).toBe(JOB_2);
+    expect(res.items[0].job.duplicateCount).toBe(2);
+    expect(res.items[0].job.mergedSources).toEqual(
+      expect.arrayContaining(['Group SV', 'Fanpage Chính thức'])
+    );
+    expect(queriedTables).not.toContain(companyPhotos);
+    expect(queriedTables).not.toContain(jobEditHistory);
   });
 });
 
@@ -820,22 +975,11 @@ describe('DAL messages (Review Focus #2 & #5)', () => {
   it('throws ForbiddenError when user is not a participant in the thread', async () => {
     mockGetDb.mockReturnValue({
       select: vi.fn(() => ({
-        from: vi.fn((table: unknown) => {
-          if (table === chatThreads) {
-            return makeSelectChain([
-              {
-                id: THREAD_1,
-                participantAId: USER_A,
-                participantBId: USER_B,
-                contextPostId: null,
-                contextCompanyId: null,
-                createdAt: new Date(),
-                updatedAt: new Date(),
-              },
-            ]);
-          }
-          return makeSelectChain([]);
-        }),
+        from: vi.fn((table: unknown) =>
+          table === chatThreads
+            ? makeSelectChain([{ participantAId: USER_A, participantBId: USER_B, message: null }])
+            : makeSelectChain([])
+        ),
       })),
     });
 
@@ -844,52 +988,66 @@ describe('DAL messages (Review Focus #2 & #5)', () => {
     );
   });
 
-  it('returns mapped messages for an authorized participant', async () => {
+  it('throws NotFoundError when the single LEFT JOIN query returns zero rows (thread does not exist)', async () => {
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({ from: vi.fn(() => makeSelectChain([])) })),
+    });
+
+    await expect(getThreadMessagesForUser(USER_A, THREAD_1)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('returns [] (not 404) for a valid participant when the LEFT JOIN yields a null message after ?after cursor (Review Focus #4)', async () => {
+    const selectMock = vi.fn(() => ({
+      from: vi.fn(() =>
+        makeSelectChain([{ participantAId: USER_A, participantBId: USER_B, message: null }])
+      ),
+    }));
+    mockGetDb.mockReturnValue({ select: selectMock });
+
+    await expect(
+      getThreadMessagesForUser(USER_A, THREAD_1, '2026-04-15T10:05:00.000Z')
+    ).resolves.toEqual([]);
+    expect(selectMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns mapped messages for an authorized participant using exactly one query', async () => {
     const t1 = new Date('2026-04-15T10:00:00Z');
     const t2 = new Date('2026-04-15T10:05:00Z');
 
-    mockGetDb.mockReturnValue({
-      select: vi.fn(() => ({
-        from: vi.fn((table: unknown) => {
-          if (table === chatThreads) {
-            return makeSelectChain([
-              {
-                id: THREAD_1,
-                participantAId: USER_A,
-                participantBId: USER_B,
-                contextPostId: null,
-                contextCompanyId: null,
-                createdAt: t1,
-                updatedAt: t2,
-              },
-            ]);
-          }
-          if (table === chatMessages) {
-            return makeSelectChain([
-              {
-                id: 'm1',
-                threadId: THREAD_1,
-                senderId: USER_A,
-                body: 'Chào bạn',
-                profileCardSnapshot: null,
-                sentAt: t1,
-              },
-              {
-                id: 'm2',
-                threadId: THREAD_1,
-                senderId: USER_B,
-                body: 'Mình từng làm ở đây',
-                profileCardSnapshot: null,
-                sentAt: t2,
-              },
-            ]);
-          }
-          return makeSelectChain([]);
-        }),
-      })),
-    });
+    const selectMock = vi.fn(() => ({
+      from: vi.fn(() =>
+        makeSelectChain([
+          {
+            participantAId: USER_A,
+            participantBId: USER_B,
+            message: {
+              id: 'm1',
+              threadId: THREAD_1,
+              senderId: USER_A,
+              body: 'Chào bạn',
+              profileCardSnapshot: null,
+              sentAt: t1,
+            },
+          },
+          {
+            participantAId: USER_A,
+            participantBId: USER_B,
+            message: {
+              id: 'm2',
+              threadId: THREAD_1,
+              senderId: USER_B,
+              body: 'Mình từng làm ở đây',
+              profileCardSnapshot: null,
+              sentAt: t2,
+            },
+          },
+        ])
+      ),
+    }));
+    mockGetDb.mockReturnValue({ select: selectMock });
 
     const msgs = await getThreadMessagesForUser(USER_A, THREAD_1);
+    expect(selectMock).toHaveBeenCalledTimes(1);
     expect(msgs).toHaveLength(2);
     expect(msgs[0]).toMatchObject({ id: 'm1', sender: 'me', text: 'Chào bạn' });
     expect(msgs[1]).toMatchObject({ id: 'm2', sender: 'peer', text: 'Mình từng làm ở đây' });
@@ -1035,10 +1193,14 @@ describe('DAL community (all 3 post types, helpfulByMe, malformed companyId, tru
       select: vi.fn(() => ({
         from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
       })),
+      selectDistinctOn: vi.fn(() => ({
+        from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
+      })),
     });
 
     const feed = await getCommunityFeed(USER_A, { companyId: 'not-a-valid-uuid' });
 
+    expect(feed.hasMore).toBe(false);
     expect(feed.posts.map((p) => p.type)).toEqual(['review', 'question', 'warning']);
     expect(feed.posts.find((p) => p.id === POST_1)?.helpfulByMe).toBe(true);
     expect(feed.posts.find((p) => p.id === POST_2)?.helpfulByMe).toBe(false);
@@ -1109,6 +1271,9 @@ describe('DAL community (all 3 post types, helpfulByMe, malformed companyId, tru
       select: vi.fn(() => ({
         from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
       })),
+      selectDistinctOn: vi.fn(() => ({
+        from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
+      })),
     });
 
     const feed = await getCommunityFeed(USER_A);
@@ -1117,7 +1282,127 @@ describe('DAL community (all 3 post types, helpfulByMe, malformed companyId, tru
     expect(feed.posts.find((p) => p.id === POST_2)?.criteriaRatings).toBeUndefined();
   });
 
-  it('recomputes company trustScore and reviewCount from review posts', async () => {
+  it('getPaginatedCommunityPosts fetches limit+1 rows to compute hasMore, hydrates only the page, and never queries companyPhotos', async () => {
+    const now = new Date('2026-04-15T12:00:00Z');
+    const mkPost = (id: string, minute: number) => ({
+      post: {
+        id,
+        type: 'question' as const,
+        companyId: null,
+        authorId: USER_B,
+        verifiedWorker: false,
+        interviewedOnly: false,
+        title: `Bài ${id}`,
+        content: 'Nội dung câu hỏi',
+        ratingSalaryTransparency: null,
+        ratingEnvironment: null,
+        ratingScheduleFlexibility: null,
+        ratingBenefits: null,
+        ratingJobQuality: null,
+        evidenceImages: [],
+        helpfulCount: 0,
+        createdAt: new Date(now.getTime() - minute * 60_000),
+      },
+      authorName: 'Trần Quốc Bảo',
+      authorUniversity: TEST_UNIVERSITY,
+      authorReputationPoints: 10,
+    });
+
+    const queriedTables: unknown[] = [];
+    const commentWhereSpy = vi.fn();
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          queriedTables.push(table);
+          if (table === communityPosts) {
+            return makeSelectChain([mkPost(POST_1, 0), mkPost(POST_2, 1), mkPost(POST_3, 2)]);
+          }
+          const chain = makeSelectChain([]);
+          if (table === postComments) {
+            commentWhereSpy();
+          }
+          return chain;
+        }),
+      })),
+    });
+
+    const page = await getPaginatedCommunityPosts(USER_A, { limit: 2, offset: 0 });
+
+    expect(page.hasMore).toBe(true);
+    expect(page.posts.map((p) => p.id)).toEqual([POST_1, POST_2]);
+    expect(commentWhereSpy).toHaveBeenCalledTimes(1);
+    expect(queriedTables).not.toContain(companyPhotos);
+
+    const lastPage = await getPaginatedCommunityPosts(USER_A, { limit: 3, offset: 0 });
+    expect(lastPage.hasMore).toBe(false);
+    expect(lastPage.posts).toHaveLength(3);
+  });
+
+  it('getPaginatedCommunityPosts pins an old focusPostId on page 1 when it is outside the current page, and ignores malformed focusPostId', async () => {
+    const now = new Date('2026-04-15T12:00:00Z');
+    const mkPost = (id: string) => ({
+      post: {
+        id,
+        type: 'question' as const,
+        companyId: null,
+        authorId: USER_B,
+        verifiedWorker: false,
+        interviewedOnly: false,
+        title: `Bài ${id}`,
+        content: 'Nội dung',
+        ratingSalaryTransparency: null,
+        ratingEnvironment: null,
+        ratingScheduleFlexibility: null,
+        ratingBenefits: null,
+        ratingJobQuality: null,
+        evidenceImages: [],
+        helpfulCount: 0,
+        createdAt: now,
+      },
+      authorName: 'Trần Quốc Bảo',
+      authorUniversity: TEST_UNIVERSITY,
+      authorReputationPoints: 10,
+    });
+
+    let postQueries = 0;
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          if (table === communityPosts) {
+            postQueries += 1;
+            return makeSelectChain(postQueries === 1 ? [mkPost(POST_2)] : [mkPost(POST_1)]);
+          }
+          return makeSelectChain([]);
+        }),
+      })),
+    });
+
+    const pinned = await getPaginatedCommunityPosts(USER_A, {
+      limit: 20,
+      offset: 0,
+      focusPostId: POST_1,
+    });
+    expect(pinned.posts.map((p) => p.id)).toEqual([POST_1, POST_2]);
+
+    postQueries = 0;
+    const notPinnedOnLaterPage = await getPaginatedCommunityPosts(USER_A, {
+      limit: 20,
+      offset: 20,
+      focusPostId: POST_1,
+    });
+    expect(notPinnedOnLaterPage.posts.map((p) => p.id)).toEqual([POST_2]);
+
+    postQueries = 0;
+    const malformed = await getPaginatedCommunityPosts(USER_A, {
+      limit: 20,
+      offset: 0,
+      focusPostId: 'not-a-uuid',
+    });
+    expect(malformed.posts.map((p) => p.id)).toEqual([POST_2]);
+    expect(postQueries).toBe(1);
+  });
+
+  it('recomputes company trustScore and reviewCount via single SQL aggregate query', async () => {
     const whereUpdate = vi.fn().mockResolvedValue(undefined);
     const setUpdate = vi.fn(() => ({ where: whereUpdate }));
     const updateMock = vi.fn(() => ({ set: setUpdate }));
@@ -1127,18 +1412,8 @@ describe('DAL community (all 3 post types, helpfulByMe, malformed companyId, tru
         from: vi.fn(() =>
           makeSelectChain([
             {
-              ratingSalaryTransparency: 5,
-              ratingEnvironment: 5,
-              ratingScheduleFlexibility: 5,
-              ratingBenefits: 5,
-              ratingJobQuality: 5,
-            },
-            {
-              ratingSalaryTransparency: 4,
-              ratingEnvironment: 4,
-              ratingScheduleFlexibility: 4,
-              ratingBenefits: 4,
-              ratingJobQuality: 4,
+              reviewCount: 2,
+              avgScore: 4.5,
             },
           ])
         ),
@@ -1156,14 +1431,14 @@ describe('DAL community (all 3 post types, helpfulByMe, malformed companyId, tru
       })
     );
   });
-  it('resets trustScore and reviewCount to 0 when company has no review posts', async () => {
+  it('resets trustScore and reviewCount to 0 when SQL aggregate returns count 0', async () => {
     const whereUpdate = vi.fn().mockResolvedValue(undefined);
     const setUpdate = vi.fn(() => ({ where: whereUpdate }));
     const updateMock = vi.fn(() => ({ set: setUpdate }));
 
     const fakeTx = {
       select: vi.fn(() => ({
-        from: vi.fn(() => makeSelectChain([])),
+        from: vi.fn(() => makeSelectChain([{ reviewCount: 0, avgScore: null }])),
       })),
       update: updateMock,
     };
@@ -1176,6 +1451,43 @@ describe('DAL community (all 3 post types, helpfulByMe, malformed companyId, tru
         reviewCount: 0,
       })
     );
+  });
+
+  it('loadCompanyDirectory selects slim company summaries without querying companyPhotos', async () => {
+    const queriedTables: unknown[] = [];
+    const fakeDb = {
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          queriedTables.push(table);
+          if (table === companies) {
+            return makeSelectChain([
+              {
+                id: COMPANY_1,
+                name: 'Highlands Bách Khoa',
+                category: 'F&B',
+                address: '1 Đại Cồ Việt',
+                district: 'Hai Bà Trưng',
+                lat: 21.006,
+                lng: 105.8435,
+                trustScore: 4.6,
+                reviewCount: 3,
+                mapVerified: true,
+                businessLicenseCode: null,
+                businessLicenseVerified: true,
+                warningFlag: null,
+              },
+            ]);
+          }
+          return makeSelectChain([]);
+        }),
+      })),
+    };
+
+    const dir = await loadCompanyDirectory(fakeDb as never);
+    expect(dir).toHaveLength(1);
+    expect(dir[0]).toMatchObject({ id: COMPANY_1, name: 'Highlands Bách Khoa', trustScore: 4.6 });
+    expect('photos' in dir[0]).toBe(false);
+    expect(queriedTables).toEqual([companies]);
   });
 });
 
@@ -1220,6 +1532,9 @@ describe('DAL applications & profile guards', () => {
         ),
       })),
     });
+
+    const blocks = await getBusyBlocksByUserId(USER_A);
+    expect(blocks).toEqual([{ weekday: 'mon', startMinute: 480, endMinute: 483 }]);
 
     const busy = await getBusyScheduleByUserId(USER_A);
     expect(busy.mon).toEqual([480, 481, 482]);
@@ -1302,8 +1617,13 @@ describe('DAL applications & profile guards', () => {
     ]);
 
     mockGetDb.mockReturnValue({
-      select: vi.fn(() => ({
-        from: vi.fn((table: unknown) => makeSelectChain(tableRows.get(table) ?? [])),
+      select: vi.fn((fields?: Record<string, unknown>) => ({
+        from: vi.fn((table: unknown) => {
+          if (table === chatMessages && fields && 'unread' in fields) {
+            return makeSelectChain([{ threadId: THREAD_1, unread: 1 }]);
+          }
+          return makeSelectChain(tableRows.get(table) ?? []);
+        }),
       })),
     });
 
@@ -1319,6 +1639,79 @@ describe('DAL applications & profile guards', () => {
       unreadCount: 1,
     });
     expect(result.contextJobIdByCompanyId[COMPANY_1]).toBe(JOB_1);
+  });
+
+  it('getThreadsForUser keeps quiet threads and counts >50 unread via SQL aggregate instead of a global LIMIT (Review Focus #3)', async () => {
+    const THREAD_2 = '12121212-1212-4121-8121-121212121212';
+    const base = Date.parse('2026-04-15T09:00:00Z');
+    const mk = (id: string, threadId: string, minute: number) => ({
+      id,
+      threadId,
+      senderId: USER_B,
+      body: id,
+      profileCardSnapshot: null,
+      sentAt: new Date(base + minute * 60_000),
+    });
+    const busyThreadMessages = Array.from({ length: 50 }, (_, i) => mk(`a${i}`, THREAD_1, 100 + i));
+    const quietThreadMessages = Array.from({ length: 5 }, (_, i) => mk(`b${i}`, THREAD_2, i));
+
+    const messageChains: Array<Record<string, unknown>> = [];
+    const threadRow = (id: string) => ({
+      id,
+      participantAId: USER_A,
+      participantBId: USER_B,
+      contextPostId: null,
+      contextCompanyId: null,
+      createdAt: new Date(base),
+      updatedAt: new Date(base),
+    });
+
+    mockGetDb.mockReturnValue({
+      select: vi.fn((fields?: Record<string, unknown>) => ({
+        from: vi.fn((table: unknown) => {
+          if (table === chatThreads) {
+            return makeSelectChain([threadRow(THREAD_1), threadRow(THREAD_2)]);
+          }
+          if (table === chatMessages && fields && 'unread' in fields) {
+            return makeSelectChain([
+              { threadId: THREAD_1, unread: 65 },
+              { threadId: THREAD_2, unread: 5 },
+            ]);
+          }
+          if (table === chatMessages) {
+            const chain = makeSelectChain([...busyThreadMessages, ...quietThreadMessages]);
+            messageChains.push(chain);
+            return chain;
+          }
+          if (table === profiles) {
+            return makeSelectChain([
+              {
+                id: USER_B,
+                fullName: 'Trần Quốc Bảo',
+                yearLabel: 'Năm 4',
+                major: 'CNTT',
+                university: TEST_UNIVERSITY,
+              },
+            ]);
+          }
+          return makeSelectChain([]);
+        }),
+      })),
+    });
+
+    const result = await getThreadsForUser(USER_A);
+
+    const quiet = result.threads.find((t) => t.id === THREAD_2);
+    const busy = result.threads.find((t) => t.id === THREAD_1);
+    expect(quiet?.messages).toHaveLength(5);
+    expect(busy?.messages).toHaveLength(50);
+    expect(busy?.unreadCount).toBe(65);
+    expect(quiet?.unreadCount).toBe(5);
+    expect(result.unreadTotal).toBe(70);
+    // per-thread window via subquery join: no shared global LIMIT on the messages query
+    expect(
+      messageChains.every((chain) => !(chain.limit as ReturnType<typeof vi.fn>).mock.calls.length)
+    ).toBe(true);
   });
 
   it('getJobDetailById canonicalizes siblings and hydrates company, shifts, scheduleMatch, and existingApplication', async () => {
@@ -1510,7 +1903,7 @@ describe('DAL applications & profile guards', () => {
     expect(queriedTables).not.toContain(anchorZones);
   });
 
-  it('getFilteredJobsForUser fetches jobShifts and jobEditHistory in 1 parallel wave before jobListings resolves and ignores orphan rows', async () => {
+  it('getFilteredJobsForUser never queries companyPhotos or jobEditHistory and skips jobShifts when no listings match', async () => {
     const now = new Date('2026-04-15T10:00:00Z');
     const future = new Date(Date.now() + 86_400_000);
     const queriedTables: unknown[] = [];
@@ -1521,6 +1914,7 @@ describe('DAL applications & profile guards', () => {
     });
 
     const deferredChain: Record<string, unknown> = {
+      innerJoin: vi.fn(() => deferredChain),
       where: vi.fn(() => deferredChain),
       orderBy: vi.fn(() => deferredChain),
       limit: vi.fn(() => listingsPromise),
@@ -1534,17 +1928,14 @@ describe('DAL applications & profile guards', () => {
       category: 'F&B',
       address: '1 Đại Cồ Việt',
       district: 'Hai Bà Trưng',
-      lat: 21.006,
-      lng: 105.8435,
+      lat: 21.0368,
+      lng: 105.7825,
       trustScore: 4.8,
       reviewCount: 2,
       mapVerified: true,
       businessLicenseCode: '0101234567',
       businessLicenseVerified: true,
       warningFlag: null,
-      videoPreview: null,
-      createdAt: now,
-      updatedAt: now,
     };
 
     mockGetDb.mockReturnValue({
@@ -1553,12 +1944,6 @@ describe('DAL applications & profile guards', () => {
           queriedTables.push(table);
           if (table === jobListings) {
             return deferredChain;
-          }
-          if (table === anchorZones) {
-            return makeSelectChain(TEST_ANCHOR_ZONES);
-          }
-          if (table === companies) {
-            return makeSelectChain([companyRow]);
           }
           if (table === jobShifts) {
             return makeSelectChain([
@@ -1571,21 +1956,6 @@ describe('DAL applications & profile guards', () => {
                 endHour: 22,
                 period: 'evening',
               },
-              {
-                id: 's-orphan',
-                jobId: JOB_2,
-                label: 'Ca Orphan',
-                days: ['tue'],
-                startHour: 8,
-                endHour: 12,
-                period: 'morning',
-              },
-            ]);
-          }
-          if (table === jobEditHistory) {
-            return makeSelectChain([
-              { id: 'h-valid', jobId: JOB_1, editedAt: now, note: 'Update wage' },
-              { id: 'h-orphan', jobId: JOB_2, editedAt: now, note: 'Orphan note' },
             ]);
           }
           return makeSelectChain([]);
@@ -1605,30 +1975,27 @@ describe('DAL applications & profile guards', () => {
     await Promise.resolve();
 
     expect(queriedTables).toContain(jobListings);
-    expect(queriedTables).toContain(jobShifts);
-    expect(queriedTables).toContain(jobEditHistory);
+    expect(queriedTables).not.toContain(companyPhotos);
+    expect(queriedTables).not.toContain(jobEditHistory);
     expect(queriedTables).not.toContain(profiles);
     expect(queriedTables).not.toContain(anchorZones);
 
     resolveListings([
       {
-        id: JOB_1,
-        dedupeKey: 'highlands-barista',
-        companyId: COMPANY_1,
-        createdBy: null,
-        title: 'Barista Part-time',
-        hourlyWageVnd: 32000,
-        payCycle: 'Theo tháng',
-        description: 'Pha chế',
-        hasWrittenContract: true,
-        depositRequired: false,
-        holdIdCard: false,
-        probationNote: '',
-        sourceName: 'StudentVerified',
-        status: 'new' as const,
-        postedAt: now,
-        updatedAt: now,
-        expiresAt: future,
+        job: {
+          id: JOB_1,
+          dedupeKey: 'highlands-barista',
+          companyId: COMPANY_1,
+          title: 'Barista Part-time',
+          hourlyWageVnd: 32000,
+          payCycle: 'Theo tháng',
+          sourceName: 'StudentVerified',
+          status: 'new' as const,
+          postedAt: now,
+          updatedAt: now,
+          expiresAt: future,
+        },
+        company: companyRow,
       },
     ]);
 
@@ -1640,7 +2007,30 @@ describe('DAL applications & profile guards', () => {
     });
     expect(result.items).toHaveLength(1);
     expect(result.items[0]?.job.shifts.map((s) => s.id)).toEqual(['s-valid']);
-    expect(result.items[0]?.job.editHistory).toHaveLength(1);
+    expect(queriedTables).not.toContain(companyPhotos);
+    expect(queriedTables).not.toContain(jobEditHistory);
+
+    // When 0 listings match, jobShifts query is skipped altogether
+    queriedTables.length = 0;
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          queriedTables.push(table);
+          return makeSelectChain([]);
+        }),
+      })),
+    });
+
+    const emptyRes = await getFilteredJobsForUser(USER_A, {
+      radiusKm: 2,
+      anchorPointPromise: Promise.resolve({
+        label: 'Xuân Thủy - Cầu Giấy',
+        lat: 21.0368,
+        lng: 105.7825,
+      }),
+    });
+    expect(emptyRes.items).toEqual([]);
+    expect(queriedTables).not.toContain(jobShifts);
   });
 
   it('getJobApplyDataById validates UUID before DB and skips community/anchorZones tables', async () => {
@@ -1945,9 +2335,9 @@ describe('DAL applications & profile guards', () => {
     expect(queriedTables).not.toContain(anchorZones);
   });
 
-  it('does not amplify retries beyond 2 attempts when a leaf query fails persistently with 57014 inside getFilteredJobsForUser', async () => {
+  it('does not amplify retries beyond 2 attempts on transient 08006 and fails fast in 1 attempt on 57014 statement timeout', async () => {
     let listingAttempts = 0;
-    const timeoutErr = new Error('Failed query', { cause: { code: '57014' } });
+    const connErr = new Error('Failed query', { cause: { code: '08006' } });
 
     mockGetDb.mockReturnValue({
       select: vi.fn(() => ({
@@ -1955,6 +2345,34 @@ describe('DAL applications & profile guards', () => {
           if (table === jobListings) {
             listingAttempts += 1;
             const failingChain: Record<string, unknown> = {
+              innerJoin: vi.fn(() => failingChain),
+              orderBy: vi.fn(() => Promise.reject(connErr)),
+              where: vi.fn(() => failingChain),
+              limit: vi.fn(() => Promise.reject(connErr)),
+              then: (_resolve: unknown, reject?: (err: unknown) => unknown) =>
+                Promise.reject(connErr).then(_resolve as never, reject),
+            };
+            return failingChain;
+          }
+          return makeSelectChain([]);
+        }),
+      })),
+    });
+
+    await expect(
+      getFilteredJobsForUser(USER_A, { anchorPointPromise: Promise.resolve(null) })
+    ).rejects.toBe(connErr);
+    expect(listingAttempts).toBe(2);
+
+    listingAttempts = 0;
+    const timeoutErr = new Error('Failed query', { cause: { code: '57014' } });
+    mockGetDb.mockReturnValue({
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => {
+          if (table === jobListings) {
+            listingAttempts += 1;
+            const failingChain: Record<string, unknown> = {
+              innerJoin: vi.fn(() => failingChain),
               orderBy: vi.fn(() => Promise.reject(timeoutErr)),
               where: vi.fn(() => failingChain),
               limit: vi.fn(() => Promise.reject(timeoutErr)),
@@ -1971,6 +2389,6 @@ describe('DAL applications & profile guards', () => {
     await expect(
       getFilteredJobsForUser(USER_A, { anchorPointPromise: Promise.resolve(null) })
     ).rejects.toBe(timeoutErr);
-    expect(listingAttempts).toBe(2);
+    expect(listingAttempts).toBe(1);
   });
 });

@@ -122,7 +122,7 @@ export async function openOrCreateThreadAction(
 
 export async function sendMessageAction(input: unknown): Promise<ActionResult<ChatMessage>> {
   try {
-    const { user, profile } = await requireOnboardedUser({ mode: 'throw' });
+    const { user, profile } = await requireOnboardedUser({ mode: 'throw', verification: 'claims' });
     const parsed = sendMessageWithThreadSchema.safeParse(input);
     if (!parsed.success) {
       return validationErrorResult(parsed.error);
@@ -209,7 +209,7 @@ export async function sendMessageAction(input: unknown): Promise<ActionResult<Ch
 
 export async function markThreadReadAction(threadId: unknown): Promise<ActionResult<void>> {
   try {
-    const { user } = await requireOnboardedUser({ mode: 'throw' });
+    const { user } = await requireOnboardedUser({ mode: 'throw', verification: 'claims' });
     const parsed = uuidSchema.safeParse(threadId);
     if (!parsed.success) {
       return validationErrorResult(parsed.error);

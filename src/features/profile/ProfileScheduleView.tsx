@@ -1,6 +1,9 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import '@mantine/dropzone/styles.css';
+
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -41,9 +44,9 @@ import { Dropzone } from '@mantine/dropzone';
 import { useForm } from '@mantine/form';
 import { useDisclosure } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
-import { AnchorPointModal } from '@/components/Map/AnchorPointModal';
 import { computeFreeSummary, isWithinHanoiBounds, REPUTATION_TOOLTIP } from '@/domain/jobLogic';
 import {
+  blocksToBusyMap,
   busyMapToBlocks,
   createEmptyBusyMap,
   parseCsvSchedule,
@@ -52,6 +55,7 @@ import {
 } from '@/domain/scheduleParser';
 import {
   type ApplicationRecord,
+  type BusyBlockInput,
   type BusyScheduleMap,
   type CommunityPost,
   type StudentAnchorPoint,
@@ -60,14 +64,37 @@ import {
   type Weekday,
 } from '@/domain/types';
 import { formatDateTimeVi } from '@/lib/format';
+import {
+  dispatchProfileTabSync,
+  replaceUrlWithoutNavigation,
+  subscribeProfileTabSync,
+} from '@/lib/urlState';
 import { saveBusyScheduleAction, updateProfileAction } from '@/server/actions/profile';
 import classes from './ProfileScheduleView.module.css';
+
+const AnchorPointModal = dynamic(
+  () => import('@/components/Map/AnchorPointModal').then((m) => m.AnchorPointModal),
+  { ssr: false }
+);
+
+const HOUR_MARKS = Array.from({ length: 25 }, (_, hour) => hour);
+
+function resolveInitialBusySchedule(
+  initialBusyBlocks?: BusyBlockInput[],
+  initialBusySchedule?: BusyScheduleMap
+): BusyScheduleMap {
+  if (initialBusyBlocks) {
+    return blocksToBusyMap(initialBusyBlocks);
+  }
+  return initialBusySchedule ?? createEmptyBusyMap();
+}
 
 export type ProfileTab = 'profile' | 'schedule' | 'history';
 
 export interface ProfileScheduleViewProps {
   profile: StudentProfile;
-  initialBusySchedule: BusyScheduleMap;
+  initialBusyBlocks?: BusyBlockInput[];
+  initialBusySchedule?: BusyScheduleMap;
   applications: ApplicationRecord[];
   myPosts: CommunityPost[];
   initialTab: ProfileTab;
@@ -292,6 +319,76 @@ function ProfileTabPanel({
   );
 }
 
+const WeeklyScheduleGrid = memo(function WeeklyScheduleGrid({
+  rangeDay,
+  busyRangesByDay,
+  onSelectDay,
+}: Readonly<{
+  rangeDay: Weekday;
+  busyRangesByDay: Record<Weekday, { start: number; end: number }[]>;
+  onSelectDay: (day: Weekday) => void;
+}>) {
+  return (
+    <Table.ScrollContainer minWidth={700}>
+      <Box className={classes.scheduleViewport}>
+        <Box className={classes.timeHeader} />
+        {WEEKDAYS.map((day) => (
+          <UnstyledButton
+            key={day.key}
+            className={classes.dayHeader}
+            mod={{ selected: rangeDay === day.key }}
+            aria-label={`Chọn ngày ${day.label} để chỉnh sửa giờ bận`}
+            aria-pressed={rangeDay === day.key}
+            onClick={() => onSelectDay(day.key)}
+          >
+            <Text ta="center" size="sm" fw={700}>
+              {day.label}
+            </Text>
+          </UnstyledButton>
+        ))}
+        <Box className={classes.timeLabels}>
+          {HOUR_MARKS.map((hour) => (
+            <Text
+              key={hour}
+              className={classes.timeLabel}
+              size="xs"
+              c="dimmed"
+              ta="right"
+              top={`${(hour / 24) * 100}%`}
+            >
+              {String(hour).padStart(2, '0')}:00
+            </Text>
+          ))}
+        </Box>
+        <Box className={classes.dayGrid}>
+          {WEEKDAYS.map((day) => (
+            <Box key={day.key} className={classes.dayLane}>
+              {HOUR_MARKS.map((hour) => (
+                <Box key={hour} className={classes.hourLine} top={`${(hour / 24) * 100}%`} />
+              ))}
+              {busyRangesByDay[day.key].map((range) => (
+                <Tooltip
+                  key={`${range.start}-${range.end}`}
+                  label={`${day.label}: ${formatScheduleMinute(range.start)} - ${formatScheduleMinute(range.end)} (giờ bận)`}
+                  withArrow
+                  multiline
+                >
+                  <Box
+                    className={classes.busyBlock}
+                    top={`${(range.start / 1440) * 100}%`}
+                    h={`${((range.end - range.start) / 1440) * 100}%`}
+                    aria-label={`Giờ bận ${day.label} ${formatScheduleMinute(range.start)} đến ${formatScheduleMinute(range.end)}`}
+                  />
+                </Tooltip>
+              ))}
+            </Box>
+          ))}
+        </Box>
+      </Box>
+    </Table.ScrollContainer>
+  );
+});
+
 function ScheduleTabPanel({
   busySchedule,
   freeSummary,
@@ -322,22 +419,23 @@ function ScheduleTabPanel({
     return minute >= 0 && minute <= 1440 ? minute : null;
   };
 
-  const getBusyRanges = (day: Weekday) => {
-    const busy = new Set(busySchedule[day] ?? []);
-    const ranges: { start: number; end: number }[] = [];
-    let start: number | null = null;
-    for (let minute = 0; minute <= 1440; minute += 1) {
-      if (minute < 1440 && busy.has(minute)) {
-        if (start === null) {
-          start = minute;
-        }
-      } else if (start !== null) {
-        ranges.push({ start, end: minute });
-        start = null;
-      }
+  const busyRangesByDay = useMemo(() => {
+    const grouped: Record<Weekday, { start: number; end: number }[]> = {
+      mon: [],
+      tue: [],
+      wed: [],
+      thu: [],
+      fri: [],
+      sat: [],
+      sun: [],
+    };
+    for (const block of busyMapToBlocks(busySchedule)) {
+      grouped[block.weekday].push({ start: block.startMinute, end: block.endMinute });
     }
-    return ranges;
-  };
+    return grouped;
+  }, [busySchedule]);
+
+  const selectedDayRanges = busyRangesByDay[rangeDay];
 
   const handleAddBusyRange = () => {
     const start = parseTimeToMinute(rangeStart);
@@ -567,71 +665,19 @@ function ScheduleTabPanel({
             </Button>
           </Group>
 
-          <Table.ScrollContainer minWidth={700}>
-            <Box className={classes.scheduleViewport}>
-              <Box className={classes.timeHeader} />
-              {WEEKDAYS.map((day) => (
-                <UnstyledButton
-                  key={day.key}
-                  className={classes.dayHeader}
-                  mod={{ selected: rangeDay === day.key }}
-                  aria-label={`Chọn ngày ${day.label} để chỉnh sửa giờ bận`}
-                  aria-pressed={rangeDay === day.key}
-                  onClick={() => setRangeDay(day.key)}
-                >
-                  <Text ta="center" size="sm" fw={700}>
-                    {day.label}
-                  </Text>
-                </UnstyledButton>
-              ))}
-              <Box className={classes.timeLabels}>
-                {Array.from({ length: 25 }, (_, hour) => (
-                  <Text
-                    key={hour}
-                    className={classes.timeLabel}
-                    size="xs"
-                    c="dimmed"
-                    ta="right"
-                    top={`${(hour / 24) * 100}%`}
-                  >
-                    {String(hour).padStart(2, '0')}:00
-                  </Text>
-                ))}
-              </Box>
-              <Box className={classes.dayGrid}>
-                {WEEKDAYS.map((day) => (
-                  <Box key={day.key} className={classes.dayLane}>
-                    {Array.from({ length: 25 }, (_, hour) => (
-                      <Box key={hour} className={classes.hourLine} top={`${(hour / 24) * 100}%`} />
-                    ))}
-                    {getBusyRanges(day.key).map((range) => (
-                      <Tooltip
-                        key={`${range.start}-${range.end}`}
-                        label={`${day.label}: ${formatScheduleMinute(range.start)} - ${formatScheduleMinute(range.end)} (giờ bận)`}
-                        withArrow
-                        multiline
-                      >
-                        <Box
-                          className={classes.busyBlock}
-                          top={`${(range.start / 1440) * 100}%`}
-                          h={`${((range.end - range.start) / 1440) * 100}%`}
-                          aria-label={`Giờ bận ${day.label} ${formatScheduleMinute(range.start)} đến ${formatScheduleMinute(range.end)}`}
-                        />
-                      </Tooltip>
-                    ))}
-                  </Box>
-                ))}
-              </Box>
-            </Box>
-          </Table.ScrollContainer>
+          <WeeklyScheduleGrid
+            rangeDay={rangeDay}
+            busyRangesByDay={busyRangesByDay}
+            onSelectDay={setRangeDay}
+          />
 
           <Stack gap={4}>
             <Text size="xs" fw={600}>
               Khung giờ bận đã chọn - {WEEKDAY_NAME[rangeDay]}
             </Text>
-            {getBusyRanges(rangeDay).length > 0 ? (
+            {selectedDayRanges.length > 0 ? (
               <Group gap="xs" wrap="wrap">
-                {getBusyRanges(rangeDay).map((range) => (
+                {selectedDayRanges.map((range) => (
                   <Badge
                     key={`${range.start}-${range.end}`}
                     color="danger"
@@ -824,6 +870,7 @@ function HistoryTabPanel({
 
 export function ProfileScheduleView({
   profile,
+  initialBusyBlocks,
   initialBusySchedule,
   applications,
   myPosts,
@@ -834,14 +881,23 @@ export function ProfileScheduleView({
   const [activeTab, setActiveTab] = useState<ProfileTab>(initialTab);
   const [prevProfile, setPrevProfile] = useState<StudentProfile>(profile);
   const [currentProfile, setCurrentProfile] = useState<StudentProfile>(profile);
-  const [prevInitialBusySchedule, setPrevInitialBusySchedule] =
-    useState<BusyScheduleMap>(initialBusySchedule);
-  const [busySchedule, setBusySchedule] = useState<BusyScheduleMap>(initialBusySchedule);
+  const [prevBusySource, setPrevBusySource] = useState<
+    BusyBlockInput[] | BusyScheduleMap | undefined
+  >(initialBusyBlocks ?? initialBusySchedule);
+  const [busySchedule, setBusySchedule] = useState<BusyScheduleMap>(() =>
+    resolveInitialBusySchedule(initialBusyBlocks, initialBusySchedule)
+  );
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingAnchor, setSavingAnchor] = useState(false);
   const [savingSchedule, setSavingSchedule] = useState(false);
-  const [anchorModalOpened, { open: openAnchorModal, close: closeAnchorModal }] =
+  const [anchorModalOpened, { open: openAnchorModalRaw, close: closeAnchorModal }] =
     useDisclosure(false);
+  const [hasOpenedAnchorModal, setHasOpenedAnchorModal] = useState(false);
+
+  const openAnchorModal = useCallback(() => {
+    setHasOpenedAnchorModal(true);
+    openAnchorModalRaw();
+  }, [openAnchorModalRaw]);
 
   if (initialTab !== prevInitialTab) {
     setPrevInitialTab(initialTab);
@@ -853,17 +909,34 @@ export function ProfileScheduleView({
     setCurrentProfile(profile);
   }
 
-  if (initialBusySchedule !== prevInitialBusySchedule) {
-    setPrevInitialBusySchedule(initialBusySchedule);
-    setBusySchedule(initialBusySchedule);
+  const nextBusySource = initialBusyBlocks ?? initialBusySchedule;
+  if (nextBusySource !== prevBusySource) {
+    setPrevBusySource(nextBusySource);
+    setBusySchedule(resolveInitialBusySchedule(initialBusyBlocks, initialBusySchedule));
   }
+
+  useEffect(() => {
+    const unsubscribeTabSync = subscribeProfileTabSync((tab) => {
+      setActiveTab(normalizeTab(tab));
+    });
+    const handlePopState = () => {
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      setActiveTab(normalizeTab(tabParam));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      unsubscribeTabSync();
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
 
   const freeSummary = useMemo(() => computeFreeSummary(busySchedule), [busySchedule]);
 
   const handleTabChange = (nextValue: string | null) => {
     const nextTab = normalizeTab(nextValue);
     setActiveTab(nextTab);
-    router.replace(`/profile?tab=${nextTab}`, { scroll: false });
+    replaceUrlWithoutNavigation(`/profile?tab=${nextTab}`);
+    dispatchProfileTabSync(nextTab);
   };
 
   const handleSaveProfile = async (values: ProfileFormValues) => {
@@ -1057,14 +1130,16 @@ export function ProfileScheduleView({
         </Tabs.Panel>
       </Tabs>
 
-      <AnchorPointModal
-        opened={anchorModalOpened}
-        onClose={closeAnchorModal}
-        initialValue={currentProfile.anchorPoint}
-        saving={savingAnchor}
-        onSave={(next) => handleUpdateAnchorPoint(next)}
-        onClear={() => handleUpdateAnchorPoint(null)}
-      />
+      {hasOpenedAnchorModal ? (
+        <AnchorPointModal
+          opened={anchorModalOpened}
+          onClose={closeAnchorModal}
+          initialValue={currentProfile.anchorPoint}
+          saving={savingAnchor}
+          onSave={(next) => handleUpdateAnchorPoint(next)}
+          onClear={() => handleUpdateAnchorPoint(null)}
+        />
+      ) : null}
     </Stack>
   );
 }

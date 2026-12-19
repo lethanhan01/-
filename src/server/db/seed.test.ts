@@ -139,6 +139,36 @@ describe('PostgreSQL Drizzle schema (16 tables)', () => {
     expect(migration0004Sql).toContain('DROP COLUMN "anchor_zone_id"');
     expect(migration0004Sql).toContain('profiles_anchor_point_consistency_check');
   });
+
+  it('defines query optimization indexes in schema and migration 0005 cleanly', () => {
+    const companiesIdx = getTableConfig(schema.companies).indexes.map((i) => i.config.name);
+    const jobsIdx = getTableConfig(schema.jobListings).indexes.map((i) => i.config.name);
+    const postsIdx = getTableConfig(schema.communityPosts).indexes.map((i) => i.config.name);
+    const votesIdx = getTableConfig(schema.postHelpfulVotes).indexes.map((i) => i.config.name);
+
+    expect(companiesIdx).toContain('companies_lat_lng_idx');
+    expect(jobsIdx).toEqual(
+      expect.arrayContaining([
+        'job_listings_expires_updated_idx',
+        'job_listings_company_expires_updated_idx',
+      ])
+    );
+    expect(postsIdx).toContain('community_posts_created_at_idx');
+    expect(votesIdx).toContain('post_helpful_votes_user_post_idx');
+
+    const migration0005Path = path.resolve(
+      process.cwd(),
+      'drizzle',
+      '0005_optimize_query_indexes.sql'
+    );
+    expect(fs.existsSync(migration0005Path)).toBe(true);
+    const migration0005Sql = fs.readFileSync(migration0005Path, 'utf8');
+    expect(migration0005Sql).toContain('companies_lat_lng_idx');
+    expect(migration0005Sql).toContain('job_listings_expires_updated_idx');
+    expect(migration0005Sql).toContain('job_listings_company_expires_updated_idx');
+    expect(migration0005Sql).toContain('community_posts_created_at_idx');
+    expect(migration0005Sql).toContain('post_helpful_votes_user_post_idx');
+  });
 });
 
 describe('buildSeedRecords (deterministic fixtures & FK integrity)', () => {

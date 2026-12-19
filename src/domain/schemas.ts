@@ -310,6 +310,22 @@ export const jobsFilterQuerySchema = z
     }
   });
 
+export const communitySortSchema = z.enum([
+  'newest',
+  'rating-desc',
+  'rating-asc',
+  'questions',
+  'warnings',
+]);
+
+export const communityFeedQuerySchema = z.object({
+  companyId: uuidSchema.optional(),
+  sort: communitySortSchema.optional(),
+  q: z.string().trim().max(120).optional(),
+  offset: z.coerce.number().int().min(0).max(100_000).optional().default(0),
+  limit: z.coerce.number().int().min(1).max(50).optional().default(20),
+});
+
 export const signUploadRequestSchema = z.discriminatedUnion('bucket', [
   z.object({
     bucket: z.literal('evidence-images'),
@@ -339,4 +355,6 @@ export type SubmitScamReportInput = z.infer<typeof submitScamReportSchema>;
 export type OpenThreadInput = z.infer<typeof openThreadSchema>;
 export type SendMessageInput = z.infer<typeof sendMessageSchema>;
 export type JobsFilterQuery = z.infer<typeof jobsFilterQuerySchema>;
+export type CommunitySortMode = z.infer<typeof communitySortSchema>;
+export type CommunityFeedQuery = z.infer<typeof communityFeedQuerySchema>;
 export type SignUploadRequest = z.infer<typeof signUploadRequestSchema>;

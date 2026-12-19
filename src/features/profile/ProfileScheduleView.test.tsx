@@ -1,15 +1,17 @@
-import { render, screen, userEvent, waitFor } from '@test-utils';
+import { act, render, screen, userEvent, waitFor } from '@test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Box, Button } from '@mantine/core';
 import { Notifications, notifications } from '@mantine/notifications';
 import { createEmptyBusyMap } from '@/domain/scheduleParser';
-import type {
-  ApplicationRecord,
-  BusyScheduleMap,
-  CommunityPost,
-  StudentAnchorPoint,
-  StudentProfile,
+import {
+  type ApplicationRecord,
+  type BusyBlockInput,
+  type BusyScheduleMap,
+  type CommunityPost,
+  type StudentAnchorPoint,
+  type StudentProfile,
 } from '@/domain/types';
+import { dispatchProfileTabSync } from '@/lib/urlState';
 
 const mockRouter = vi.hoisted(() => ({
   push: vi.fn(),
@@ -302,7 +304,8 @@ describe('ProfileScheduleView (MH-02)', () => {
     );
 
     await user.click(screen.getByRole('tab', { name: /Thời khóa biểu & Giờ rảnh/i }));
-    expect(mockRouter.replace).toHaveBeenCalledWith('/profile?tab=schedule', { scroll: false });
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(window.location.search).toBe('?tab=schedule');
     expect(screen.queryByRole('button', { name: /Nạp nhanh TKB mẫu/i })).not.toBeInTheDocument();
 
     const tuesdayHeader = screen.getByRole('button', {
@@ -408,5 +411,33 @@ describe('ProfileScheduleView (MH-02)', () => {
       'href',
       `/community?postId=${POST_1_ID}`
     );
+  });
+
+  it('hydrates from compact initialBusyBlocks and syncs tab changes from AppLayout menu events without router.replace', async () => {
+    const compactBlocks: BusyBlockInput[] = [{ weekday: 'mon', startMinute: 480, endMinute: 600 }];
+
+    render(
+      <ProfileScheduleView
+        profile={SAMPLE_PROFILE}
+        initialBusyBlocks={compactBlocks}
+        applications={SAMPLE_APPLICATIONS}
+        myPosts={SAMPLE_MY_POSTS}
+        initialTab="schedule"
+      />
+    );
+
+    expect(screen.getByText('08:00 - 10:00')).toBeInTheDocument();
+
+    act(() => {
+      dispatchProfileTabSync('history');
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /Lịch sử hoạt động/i })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
+    });
+    expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 });

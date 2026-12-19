@@ -1,6 +1,20 @@
 import 'server-only';
 
-import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  ne,
+  or,
+  sql,
+} from 'drizzle-orm';
+import { cache } from 'react';
 import { uuidSchema } from '@/domain/schemas';
 import type {
   ChatMessage,
@@ -88,7 +102,7 @@ function mapChatMessageRow(row: ChatMessageRow, viewerUserId: string): ChatMessa
   };
 }
 
-export async function getUnreadMessagesCount(userId: string): Promise<number> {
+export const getUnreadMessagesCount = cache(async (userId: string): Promise<number> => {
   if (!uuidSchema.safeParse(userId).success) {
     return 0;
   }
@@ -116,7 +130,7 @@ export async function getUnreadMessagesCount(userId: string): Promise<number> {
   );
 
   return Number(row?.count ?? 0);
-}
+});
 
 export interface MessagesPageData {
   threads: ChatThread[];
@@ -187,35 +201,72 @@ async function loadHydratedThreadsForUser(
     peerProfiles,
     peerReviewRows,
     messageRows,
-    readRows,
+    unreadRows,
     activeContextJobs,
     contextCompanies,
     contextPosts,
   ] = await Promise.all([
-    withDbRetry(() => db.select().from(profiles).where(inArray(profiles.id, peerIds))),
+    withDbRetry(() =>
+      db
+        .select({
+          id: profiles.id,
+          fullName: profiles.fullName,
+          yearLabel: profiles.yearLabel,
+          major: profiles.major,
+          university: profiles.university,
+        })
+        .from(profiles)
+        .where(inArray(profiles.id, peerIds))
+    ),
     withDbRetry(() =>
       db
         .select({ authorId: communityPosts.authorId })
         .from(communityPosts)
         .where(and(inArray(communityPosts.authorId, peerIds), eq(communityPosts.type, 'review')))
+        .groupBy(communityPosts.authorId)
     ),
-    withDbRetry(() =>
-      db
-        .select()
+    withDbRetry(() => {
+      // Per-thread top-N via window function so a busy thread cannot starve quieter ones.
+      const ranked = db
+        .select({
+          id: chatMessages.id,
+          rank: sql<number>`row_number() over (partition by ${chatMessages.threadId} order by ${chatMessages.sentAt} desc, ${chatMessages.id} desc)`.as(
+            'rank'
+          ),
+        })
         .from(chatMessages)
         .where(inArray(chatMessages.threadId, threadIds))
-        .orderBy(desc(chatMessages.sentAt))
-        .limit(
-          Math.max(INITIAL_MESSAGES_PER_THREAD, threadIds.length * INITIAL_MESSAGES_PER_THREAD)
-        )
-    ),
+        .as('ranked_messages');
+
+      return db
+        .select(getTableColumns(chatMessages))
+        .from(chatMessages)
+        .innerJoin(ranked, eq(ranked.id, chatMessages.id))
+        .where(lte(ranked.rank, INITIAL_MESSAGES_PER_THREAD))
+        .orderBy(asc(chatMessages.sentAt));
+    }),
     withDbRetry(() =>
       db
-        .select()
-        .from(chatThreadReads)
-        .where(
-          and(inArray(chatThreadReads.threadId, threadIds), eq(chatThreadReads.userId, userId))
+        .select({ threadId: chatMessages.threadId, unread: sql<number>`count(*)::int` })
+        .from(chatMessages)
+        .leftJoin(
+          chatThreadReads,
+          and(
+            eq(chatThreadReads.threadId, chatMessages.threadId),
+            eq(chatThreadReads.userId, userId)
+          )
         )
+        .where(
+          and(
+            inArray(chatMessages.threadId, threadIds),
+            ne(chatMessages.senderId, userId),
+            or(
+              isNull(chatThreadReads.lastReadAt),
+              gt(chatMessages.sentAt, chatThreadReads.lastReadAt)
+            )
+          )
+        )
+        .groupBy(chatMessages.threadId)
     ),
     contextCompanyIds.length > 0
       ? withDbRetry(() =>
@@ -260,21 +311,16 @@ async function loadHydratedThreadsForUser(
 
   const peerById = new Map(peerProfiles.map((profile) => [profile.id, profile]));
   const reviewedPeerIds = new Set(peerReviewRows.map((row) => row.authorId));
-  const lastReadByThreadId = new Map(readRows.map((row) => [row.threadId, row.lastReadAt]));
+  const unreadByThreadId = new Map(unreadRows.map((row) => [row.threadId, Number(row.unread)]));
 
   const messagesByThreadId = new Map<string, ChatMessageRow[]>();
   for (const message of messageRows) {
     const existing = messagesByThreadId.get(message.threadId);
     if (existing) {
-      if (existing.length < INITIAL_MESSAGES_PER_THREAD) {
-        existing.push(message);
-      }
+      existing.push(message);
     } else {
       messagesByThreadId.set(message.threadId, [message]);
     }
-  }
-  for (const list of messagesByThreadId.values()) {
-    list.reverse();
   }
 
   const contextJobIdByCompanyId: Record<string, string> = {};
@@ -289,11 +335,7 @@ async function loadHydratedThreadsForUser(
     const peer = peerById.get(peerId);
     const rawMessages = messagesByThreadId.get(thread.id) ?? [];
     const mappedMessages = rawMessages.map((msg) => mapChatMessageRow(msg, userId));
-    const unreadCount = computeUnreadCount(
-      rawMessages,
-      userId,
-      lastReadByThreadId.get(thread.id) ?? null
-    );
+    const unreadCount = unreadByThreadId.get(thread.id) ?? 0;
 
     const roleParts = [peer?.yearLabel, peer?.major].filter((part): part is string =>
       Boolean(part && part.trim().length > 0)
@@ -364,33 +406,36 @@ export async function getThreadMessagesForUser(
   }
 
   const db = getDb();
-  const [thread] = await withDbRetry(() =>
-    db.select().from(chatThreads).where(eq(chatThreads.id, threadId)).limit(1)
-  );
+  const afterDate = afterIso ? new Date(afterIso) : null;
+  const messageJoin =
+    afterDate && !Number.isNaN(afterDate.getTime())
+      ? and(eq(chatMessages.threadId, chatThreads.id), gt(chatMessages.sentAt, afterDate))
+      : eq(chatMessages.threadId, chatThreads.id);
 
-  if (!thread) {
-    throw new NotFoundError('Chat thread not found');
-  }
-
-  if (thread.participantAId !== userId && thread.participantBId !== userId) {
-    throw new ForbiddenError('You are not a participant in this thread');
-  }
-
-  const conditions = [eq(chatMessages.threadId, threadId)];
-  if (afterIso) {
-    const afterDate = new Date(afterIso);
-    if (!Number.isNaN(afterDate.getTime())) {
-      conditions.push(gt(chatMessages.sentAt, afterDate));
-    }
-  }
-
+  // Single round-trip: thread membership + new messages (message is null when there are none yet).
   const rows = await withDbRetry(() =>
     db
-      .select()
-      .from(chatMessages)
-      .where(and(...conditions))
+      .select({
+        participantAId: chatThreads.participantAId,
+        participantBId: chatThreads.participantBId,
+        message: chatMessages,
+      })
+      .from(chatThreads)
+      .leftJoin(chatMessages, messageJoin)
+      .where(eq(chatThreads.id, threadId))
       .orderBy(asc(chatMessages.sentAt))
   );
 
-  return rows.map((row) => mapChatMessageRow(row, userId));
+  if (rows.length === 0) {
+    throw new NotFoundError('Chat thread not found');
+  }
+
+  const { participantAId, participantBId } = rows[0];
+  if (participantAId !== userId && participantBId !== userId) {
+    throw new ForbiddenError('You are not a participant in this thread');
+  }
+
+  return rows
+    .filter((row): row is typeof row & { message: ChatMessageRow } => row.message !== null)
+    .map((row) => mapChatMessageRow(row.message, userId));
 }

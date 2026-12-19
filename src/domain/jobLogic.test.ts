@@ -9,7 +9,15 @@ import {
   isWithinHanoiBounds,
   syncCompaniesWithPosts,
 } from './jobLogic';
-import type { BusyScheduleMap, CommunityPost, Company, JobShift, RawJobListing } from './types';
+import type {
+  BusyScheduleMap,
+  CommunityPost,
+  Company,
+  CompanySummary,
+  JobShift,
+  RawJobListing,
+  RawJobSummary,
+} from './types';
 
 function makeRange(startMinute: number, endMinute: number): number[] {
   return Array.from({ length: endMinute - startMinute }, (_, idx) => startMinute + idx);
@@ -333,5 +341,114 @@ describe('jobLogic', () => {
     expect(syncedCoop?.reviewCount).toBe(2);
     expect(syncedBaseline?.trustScore).toBe(4.2);
     expect(syncedBaseline?.reviewCount).toBe(5);
+  });
+
+  it('finds earliest conflict on unsorted busyMap in a single O(N) pass without per-minute includes scans', () => {
+    let elementReads = 0;
+    const rawMon = [510, 495, 500, ...makeRange(600, 900)];
+    const trackedMon = new Proxy(rawMon, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+          elementReads += 1;
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+
+    const busySchedule: BusyScheduleMap = {
+      mon: trackedMon,
+      tue: [],
+      wed: [],
+      thu: [],
+      fri: [],
+      sat: [],
+      sun: [],
+    };
+
+    const morningShift: JobShift = {
+      id: '550e8400-e29b-41d4-a716-446655440199',
+      label: 'Ca Sáng T2 (08:00 - 12:00)',
+      days: ['mon'],
+      startHour: 8,
+      endHour: 12,
+      period: 'morning',
+    };
+
+    const match = computeJobScheduleMatch([morningShift], busySchedule);
+    expect(match.isMatch).toBe(false);
+    expect(match.shiftDetails[0].conflicts).toEqual(['T2 08:15']);
+    expect(elementReads).toBeLessThanOrEqual(rawMon.length);
+  });
+
+  it('supports slim RawJobSummary deduplication and CompanySummary rating sync', () => {
+    const now = Date.parse('2026-12-17T08:00:00.000Z');
+    const slimJobs: RawJobSummary[] = createInlineRawJobs(now).map((job) => ({
+      id: job.id,
+      companyId: job.companyId,
+      dedupeKey: job.dedupeKey,
+      title: job.title,
+      hourlyWageVnd: job.hourlyWageVnd,
+      payCycle: job.payCycle,
+      status: job.status,
+      sourceName: job.sourceName,
+      postedAt: job.postedAt,
+      updatedAt: job.updatedAt,
+      expiresAt: job.expiresAt,
+      shifts: job.shifts,
+    }));
+
+    const deduped = deduplicateAndFilterJobs(slimJobs, now);
+    expect(deduped.expiredHiddenCount).toBe(1);
+    expect(deduped.mergedDuplicatesCount).toBe(1);
+    expect(deduped.jobs).toHaveLength(2);
+    expect('description' in deduped.jobs[0]).toBe(false);
+
+    const slimCompanies: CompanySummary[] = [
+      {
+        id: COMP_COOP_ID,
+        name: 'Co.opXtra Bách Khoa',
+        category: 'Siêu thị',
+        address: '10 Giải Phóng',
+        district: 'Hai Bà Trưng',
+        lat: 21.005,
+        lng: 105.841,
+        trustScore: 0,
+        reviewCount: 0,
+        mapVerified: true,
+        businessLicenseCode: null,
+        businessLicenseVerified: false,
+        warningFlag: null,
+      },
+    ];
+    const posts: CommunityPost[] = [
+      {
+        id: '550e8400-e29b-41d4-a716-446655440399',
+        type: 'review',
+        companyId: COMP_COOP_ID,
+        authorId: '550e8400-e29b-41d4-a716-446655440499',
+        authorName: 'SV Test',
+        authorUniversity: 'HUST',
+        verifiedWorker: true,
+        interviewedOnly: false,
+        title: 'Tốt',
+        content: 'Trả lương đúng hạn.',
+        criteriaRatings: {
+          salaryTransparency: 5,
+          environment: 5,
+          scheduleFlexibility: 5,
+          benefits: 5,
+          jobQuality: 5,
+        },
+        evidenceImages: [],
+        helpfulCount: 0,
+        createdAt: '2026-12-10T10:00:00.000Z',
+        comments: [],
+      },
+    ];
+
+    const synced = syncCompaniesWithPosts(slimCompanies, posts);
+    expect(synced[0].trustScore).toBe(5);
+    expect(synced[0].reviewCount).toBe(1);
+    expect('photos' in synced[0]).toBe(false);
   });
 });

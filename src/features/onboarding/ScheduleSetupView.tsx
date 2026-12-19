@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { IconAlertCircle, IconCalendarTime, IconCheck } from '@tabler/icons-react';
 import { useRouter } from 'next/navigation';
 import {
@@ -18,14 +18,21 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { busyMapToBlocks, createEmptyBusyMap } from '@/domain/scheduleParser';
-import { WEEKDAYS, type BusyScheduleMap, type StudentProfile, type Weekday } from '@/domain/types';
+import { blocksToBusyMap, busyMapToBlocks, createEmptyBusyMap } from '@/domain/scheduleParser';
+import {
+  WEEKDAYS,
+  type BusyBlockInput,
+  type BusyScheduleMap,
+  type StudentProfile,
+  type Weekday,
+} from '@/domain/types';
 import { completeScheduleSetupAction } from '@/server/actions/auth';
 import classes from './ScheduleSetupView.module.css';
 
 export interface ScheduleSetupViewProps {
   profile: StudentProfile;
-  initialBusySchedule: BusyScheduleMap;
+  initialBusyBlocks?: BusyBlockInput[];
+  initialBusySchedule?: BusyScheduleMap;
 }
 
 function toMinute(value: string): number | null {
@@ -46,34 +53,43 @@ function formatMinute(minute: number): string {
   return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 }
 
-function getBusyRanges(minutes: number[]): { start: number; end: number }[] {
-  const sorted = [...new Set(minutes)].sort((a, b) => a - b);
-  const ranges: { start: number; end: number }[] = [];
-  let start: number | null = null;
-  let previous: number | null = null;
-
-  for (const minute of sorted) {
-    if (start === null) {
-      start = minute;
-    } else if (previous !== null && minute !== previous + 1) {
-      ranges.push({ start, end: previous + 1 });
-      start = minute;
-    }
-    previous = minute;
+function resolveInitialBusyMap(
+  initialBusyBlocks?: BusyBlockInput[],
+  initialBusySchedule?: BusyScheduleMap
+): BusyScheduleMap {
+  if (initialBusyBlocks) {
+    return blocksToBusyMap(initialBusyBlocks);
   }
-
-  if (start !== null && previous !== null) {
-    ranges.push({ start, end: previous + 1 });
-  }
-  return ranges;
-}
-
-export function ScheduleSetupView({ profile, initialBusySchedule }: ScheduleSetupViewProps) {
-  const router = useRouter();
-  const [busySchedule, setBusySchedule] = useState<BusyScheduleMap>(() => ({
+  return {
     ...createEmptyBusyMap(),
     ...initialBusySchedule,
-  }));
+  };
+}
+
+export function ScheduleSetupView({
+  profile,
+  initialBusyBlocks,
+  initialBusySchedule,
+}: ScheduleSetupViewProps) {
+  const router = useRouter();
+  const [busySchedule, setBusySchedule] = useState<BusyScheduleMap>(() =>
+    resolveInitialBusyMap(initialBusyBlocks, initialBusySchedule)
+  );
+  const busyRangesByDay = useMemo(() => {
+    const grouped: Record<Weekday, { start: number; end: number }[]> = {
+      mon: [],
+      tue: [],
+      wed: [],
+      thu: [],
+      fri: [],
+      sat: [],
+      sun: [],
+    };
+    for (const block of busyMapToBlocks(busySchedule)) {
+      grouped[block.weekday].push({ start: block.startMinute, end: block.endMinute });
+    }
+    return grouped;
+  }, [busySchedule]);
   const [day, setDay] = useState<Weekday>('mon');
   const [start, setStart] = useState('07:20');
   const [end, setEnd] = useState('08:30');
@@ -203,7 +219,7 @@ export function ScheduleSetupView({ profile, initialBusySchedule }: ScheduleSetu
 
             <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
               {WEEKDAYS.map((item) => {
-                const ranges = getBusyRanges(busySchedule[item.key] ?? []);
+                const ranges = busyRangesByDay[item.key];
                 return (
                   <Card
                     key={item.key}

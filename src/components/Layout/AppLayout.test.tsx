@@ -31,6 +31,7 @@ vi.mock('@/server/actions/auth', () => ({
   signOutAction: mockSignOutAction,
 }));
 
+import { dispatchUnreadCountSync, subscribeProfileTabSync } from '@/lib/urlState';
 import { AppLayout } from './AppLayout';
 
 const SAMPLE_PROFILE: StudentProfile = {
@@ -222,6 +223,28 @@ describe('AppLayout', () => {
       }
       container.remove();
       window.localStorage.clear();
+    }
+  });
+
+  it('updates unread badge immediately via CustomEvent and switches /profile menu tabs via replaceState without RSC navigation', async () => {
+    const user = userEvent.setup();
+    renderLayout({ pathname: '/profile', search: 'tab=schedule', unreadMessagesCount: 3 });
+
+    expect(screen.getAllByText('3').length).toBeGreaterThanOrEqual(1);
+    act(() => {
+      dispatchUnreadCountSync(0);
+    });
+    expect(screen.queryByText('3')).not.toBeInTheDocument();
+
+    const tabListener = vi.fn();
+    const unsubscribe = subscribeProfileTabSync(tabListener);
+    try {
+      await user.click(screen.getByRole('button', { name: 'Tài khoản người dùng' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Lịch sử hoạt động' }));
+      expect(tabListener).toHaveBeenCalledWith('history');
+      expect(window.location.pathname + window.location.search).toBe('/profile?tab=history');
+    } finally {
+      unsubscribe();
     }
   });
 });

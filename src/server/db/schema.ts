@@ -111,6 +111,7 @@ export const companies = pgTable(
   (table) => [
     index('companies_district_idx').on(table.district),
     index('companies_trust_score_idx').on(table.trustScore),
+    index('companies_lat_lng_idx').on(table.lat, table.lng),
   ]
 );
 
@@ -153,8 +154,14 @@ export const jobListings = pgTable(
   },
   (table) => [
     index('job_listings_expires_at_idx').on(table.expiresAt),
+    index('job_listings_expires_updated_idx').on(table.expiresAt, table.updatedAt),
     index('job_listings_dedupe_key_idx').on(table.dedupeKey),
     index('job_listings_company_id_idx').on(table.companyId),
+    index('job_listings_company_expires_updated_idx').on(
+      table.companyId,
+      table.expiresAt,
+      table.updatedAt
+    ),
   ]
 );
 
@@ -223,6 +230,7 @@ export const communityPosts = pgTable(
       'community_posts_rating_range_check',
       sql`(${table.ratingSalaryTransparency} IS NULL OR (${table.ratingSalaryTransparency} >= 1 AND ${table.ratingSalaryTransparency} <= 5)) AND (${table.ratingEnvironment} IS NULL OR (${table.ratingEnvironment} >= 1 AND ${table.ratingEnvironment} <= 5)) AND (${table.ratingScheduleFlexibility} IS NULL OR (${table.ratingScheduleFlexibility} >= 1 AND ${table.ratingScheduleFlexibility} <= 5)) AND (${table.ratingBenefits} IS NULL OR (${table.ratingBenefits} >= 1 AND ${table.ratingBenefits} <= 5)) AND (${table.ratingJobQuality} IS NULL OR (${table.ratingJobQuality} >= 1 AND ${table.ratingJobQuality} <= 5))`
     ),
+    index('community_posts_created_at_idx').on(table.createdAt),
     index('community_posts_company_created_idx').on(table.companyId, table.createdAt),
     index('community_posts_type_created_idx').on(table.type, table.createdAt),
     index('community_posts_author_created_idx').on(table.authorId, table.createdAt),
@@ -240,7 +248,10 @@ export const postHelpfulVotes = pgTable(
       .references(() => profiles.id, { onDelete: 'cascade' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [primaryKey({ columns: [table.postId, table.userId] })]
+  (table) => [
+    primaryKey({ columns: [table.postId, table.userId] }),
+    index('post_helpful_votes_user_post_idx').on(table.userId, table.postId),
+  ]
 );
 
 export const postComments = pgTable(

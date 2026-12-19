@@ -73,7 +73,7 @@ export interface WorkplaceVideoPreview {
   summary: string;
 }
 
-export interface Company {
+export interface CompanySummary {
   id: string;
   name: string;
   category: string;
@@ -87,6 +87,9 @@ export interface Company {
   businessLicenseCode: string | null;
   businessLicenseVerified: boolean;
   warningFlag: string | null;
+}
+
+export interface Company extends CompanySummary {
   photos: WorkplacePhoto[];
   videoPreview?: WorkplaceVideoPreview;
 }
@@ -116,7 +119,7 @@ export interface JobEditEntry {
   note: string;
 }
 
-export interface RawJobListing {
+export interface RawJobSummary {
   id: string;
   dedupeKey: string;
   companyId: string;
@@ -124,14 +127,22 @@ export interface RawJobListing {
   hourlyWageVnd: number;
   payCycle: string;
   shifts: JobShift[];
-  description: string;
-  contractTerms: ContractTerms;
   sourceName: string;
   status: JobStatus;
   postedAt: string;
   updatedAt: string;
   expiresAt: string;
+}
+
+export interface RawJobListing extends RawJobSummary {
+  description: string;
+  contractTerms: ContractTerms;
   editHistory: JobEditEntry[];
+}
+
+export interface MapJobSummary extends RawJobSummary {
+  mergedSources: string[];
+  duplicateCount: number;
 }
 
 export interface CanonicalJob extends RawJobListing {
@@ -140,8 +151,8 @@ export interface CanonicalJob extends RawJobListing {
 }
 
 export interface MapJobItem {
-  job: CanonicalJob;
-  company: Company;
+  job: MapJobSummary;
+  company: CompanySummary;
   distanceKm: number | null;
   matchPercent: number;
 }

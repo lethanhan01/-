@@ -89,6 +89,25 @@ interface MarkerPortalTarget {
   kind: PinKind;
 }
 
+interface JobMarkerEntry {
+  marker: Marker;
+  element: HTMLButtonElement;
+  portalTarget: MarkerPortalTarget;
+  lat: number;
+  lng: number;
+  label: string;
+  kind: JobStatus;
+}
+
+interface UserMarkerEntry {
+  marker: Marker;
+  element: HTMLButtonElement;
+  kind: PinKind;
+  lat: number;
+  lng: number;
+  popupText: string;
+}
+
 const PIN_ICON_BY_KIND: Record<
   PinKind,
   ComponentType<{ size?: number; stroke?: number; className?: string }>
@@ -310,8 +329,8 @@ export function JobOpenMap({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<OpenMap | null>(null);
-  const jobMarkersRef = useRef<Marker[]>([]);
-  const userMarkerRef = useRef<Marker | null>(null);
+  const jobMarkersRef = useRef<Map<string, JobMarkerEntry>>(new Map());
+  const userMarkerRef = useRef<UserMarkerEntry | null>(null);
   const popupRef = useRef<Popup | null>(null);
   const onSelectJobRef = useRef(onSelectJob);
 
@@ -397,15 +416,17 @@ export function JobOpenMap({
       className: classes.mapPopup,
     });
 
+    const jobMarkers = jobMarkersRef.current;
+
     return () => {
       popupRef.current?.remove();
       popupRef.current = null;
-      userMarkerRef.current?.remove();
+      userMarkerRef.current?.marker.remove();
       userMarkerRef.current = null;
-      for (const marker of jobMarkersRef.current) {
-        marker.remove();
+      for (const entry of jobMarkers.values()) {
+        entry.marker.remove();
       }
-      jobMarkersRef.current = [];
+      jobMarkers.clear();
       instance.cleanup();
       mapRef.current = null;
     };
@@ -438,8 +459,17 @@ export function JobOpenMap({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !activeOrigin) {
-      return undefined;
+    if (!map) {
+      return;
+    }
+
+    if (!activeOrigin) {
+      if (userMarkerRef.current) {
+        userMarkerRef.current.marker.remove();
+        userMarkerRef.current = null;
+        setUserPortalTarget(null);
+      }
+      return;
     }
 
     const isGps = activeOrigin.source === 'gps';
@@ -451,6 +481,20 @@ export function JobOpenMap({
         : 'Vị trí hiện tại của bạn (GPS)'
       : `Điểm neo: ${activeOrigin.label}`;
 
+    const existing = userMarkerRef.current;
+    if (existing && existing.kind === pinKind) {
+      existing.lat = activeOrigin.lat;
+      existing.lng = activeOrigin.lng;
+      existing.popupText = popupText;
+      existing.element.dataset.source = activeOrigin.source;
+      existing.element.setAttribute('aria-label', ariaLabel);
+      existing.element.title = popupText;
+      existing.marker.setLngLat([activeOrigin.lng, activeOrigin.lat]);
+      return;
+    }
+
+    existing?.marker.remove();
+
     const el = document.createElement('button');
     el.type = 'button';
     el.className = classes.userLocationPin;
@@ -458,32 +502,32 @@ export function JobOpenMap({
     el.setAttribute('aria-label', ariaLabel);
     el.title = popupText;
 
+    const entry: UserMarkerEntry = {
+      marker: new Marker({
+        element: el,
+        anchor: isGps ? 'center' : 'bottom',
+        subpixelPositioning: true,
+      }),
+      element: el,
+      kind: pinKind,
+      lat: activeOrigin.lat,
+      lng: activeOrigin.lng,
+      popupText,
+    };
+
     el.addEventListener('click', (event) => {
       event.stopPropagation();
       if (popupRef.current && mapRef.current) {
         popupRef.current
-          .setLngLat([activeOrigin.lng, activeOrigin.lat])
-          .setText(popupText)
+          .setLngLat([entry.lng, entry.lat])
+          .setText(entry.popupText)
           .addTo(mapRef.current);
       }
     });
 
-    const marker = new Marker({
-      element: el,
-      anchor: isGps ? 'center' : 'bottom',
-      subpixelPositioning: true,
-    })
-      .setLngLat([activeOrigin.lng, activeOrigin.lat])
-      .addTo(map);
-    userMarkerRef.current = marker;
+    entry.marker.setLngLat([activeOrigin.lng, activeOrigin.lat]).addTo(map);
+    userMarkerRef.current = entry;
     setUserPortalTarget({ key: `user-${pinKind}`, element: el, kind: pinKind });
-
-    return () => {
-      marker.remove();
-      if (userMarkerRef.current === marker) {
-        userMarkerRef.current = null;
-      }
-    };
   }, [activeOrigin]);
 
   useEffect(() => {
@@ -527,33 +571,59 @@ export function JobOpenMap({
       return;
     }
 
-    for (const marker of jobMarkersRef.current) {
-      marker.remove();
+    const existingMap = jobMarkersRef.current;
+    const nextIds = new Set(visibleItems.map((item) => item.job.id));
+    let portalsChanged = false;
+
+    for (const [jobId, entry] of existingMap) {
+      if (!nextIds.has(jobId)) {
+        entry.marker.remove();
+        existingMap.delete(jobId);
+        portalsChanged = true;
+      }
     }
-    jobMarkersRef.current = [];
+
     const nextPortalTargets: MarkerPortalTarget[] = [];
 
     for (const item of visibleItems) {
+      const label = formatJobTooltip(item);
+      const existing = existingMap.get(item.job.id);
+
+      if (existing) {
+        if (existing.lat !== item.company.lat || existing.lng !== item.company.lng) {
+          existing.lat = item.company.lat;
+          existing.lng = item.company.lng;
+          existing.marker.setLngLat([item.company.lng, item.company.lat]);
+        }
+        if (existing.label !== label) {
+          existing.label = label;
+          existing.element.setAttribute('aria-label', label);
+          existing.element.title = label;
+        }
+        if (existing.kind !== item.job.status) {
+          existing.kind = item.job.status;
+          existing.element.dataset.status = item.job.status;
+          existing.portalTarget = {
+            key: item.job.id,
+            element: existing.element,
+            kind: item.job.status,
+          };
+          portalsChanged = true;
+        }
+        existing.element.dataset.selected =
+          item.job.id === selectedJobIdRef.current ? 'true' : 'false';
+        nextPortalTargets.push(existing.portalTarget);
+        continue;
+      }
+
       const el = document.createElement('button');
       el.type = 'button';
       el.className = classes.jobPin;
       el.dataset.jobId = item.job.id;
       el.dataset.status = item.job.status;
       el.dataset.selected = item.job.id === selectedJobIdRef.current ? 'true' : 'false';
-      const label = formatJobTooltip(item);
       el.setAttribute('aria-label', label);
       el.title = label;
-
-      el.addEventListener('click', (event) => {
-        event.stopPropagation();
-        onSelectJobRef.current(item.job.id);
-        if (popupRef.current && mapRef.current) {
-          popupRef.current
-            .setLngLat([item.company.lng, item.company.lat])
-            .setText(label)
-            .addTo(mapRef.current);
-        }
-      });
 
       const marker = new Marker({
         element: el,
@@ -562,16 +632,47 @@ export function JobOpenMap({
       })
         .setLngLat([item.company.lng, item.company.lat])
         .addTo(map);
-      jobMarkersRef.current.push(marker);
-      nextPortalTargets.push({ key: item.job.id, element: el, kind: item.job.status });
+
+      const portalTarget: MarkerPortalTarget = {
+        key: item.job.id,
+        element: el,
+        kind: item.job.status,
+      };
+      const entry: JobMarkerEntry = {
+        marker,
+        element: el,
+        portalTarget,
+        lat: item.company.lat,
+        lng: item.company.lng,
+        label,
+        kind: item.job.status,
+      };
+
+      el.addEventListener('click', (event) => {
+        event.stopPropagation();
+        onSelectJobRef.current(item.job.id);
+        if (popupRef.current && mapRef.current) {
+          popupRef.current
+            .setLngLat([entry.lng, entry.lat])
+            .setText(entry.label)
+            .addTo(mapRef.current);
+        }
+      });
+
+      existingMap.set(item.job.id, entry);
+      nextPortalTargets.push(portalTarget);
+      portalsChanged = true;
     }
-    setJobPortalTargets(nextPortalTargets);
+
+    if (portalsChanged) {
+      setJobPortalTargets(nextPortalTargets);
+    }
   }, [visibleItems]);
 
   useEffect(() => {
-    for (const marker of jobMarkersRef.current) {
-      const el = marker.getElement();
-      el.dataset.selected = el.dataset.jobId === selectedJobId ? 'true' : 'false';
+    for (const entry of jobMarkersRef.current.values()) {
+      entry.element.dataset.selected =
+        entry.element.dataset.jobId === selectedJobId ? 'true' : 'false';
     }
 
     const map = mapRef.current;

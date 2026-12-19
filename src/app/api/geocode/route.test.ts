@@ -88,6 +88,9 @@ describe('GET /api/geocode', () => {
       new NextRequest('http://localhost:3000/api/geocode?q=Kinh+te+Quoc+dan')
     );
     expect(first.status).toBe(200);
+    expect(first.headers.get('Cache-Control')).toBe(
+      'private, max-age=300, stale-while-revalidate=600'
+    );
     await expect(first.json()).resolves.toEqual({
       results: [
         {
@@ -135,6 +138,9 @@ describe('GET /api/geocode', () => {
     );
 
     expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe(
+      'private, max-age=300, stale-while-revalidate=600'
+    );
     await expect(response.json()).resolves.toEqual({
       result: {
         label: '18 Tạ Quang Bửu, Bách Khoa',

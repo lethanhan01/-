@@ -1,6 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -38,8 +39,7 @@ import {
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
-import { ImageLightboxModal } from '@/components/Modals/ImageLightboxModal';
-import { type ComposerMode, PostComposerModal } from '@/components/Modals/PostComposerModal';
+import type { ComposerMode } from '@/components/Modals/PostComposerModal';
 import { PHOTO_FALLBACK } from '@/domain/constants';
 import {
   computePostOverallRating,
@@ -48,15 +48,33 @@ import {
 } from '@/domain/jobLogic';
 import type {
   CommunityPost,
-  Company,
+  CompanySummary,
   PostType,
   StudentAnchorZone,
   StudentProfile,
 } from '@/domain/types';
 import { formatDateVi } from '@/lib/format';
+import { replaceUrlWithoutNavigation } from '@/lib/urlState';
 import { addCommentAction, toggleHelpfulAction } from '@/server/actions/community';
 import { openOrCreateThreadAction } from '@/server/actions/messages';
 import classes from './CommunityFeedView.module.css';
+
+const PostComposerModal = dynamic(
+  () => import('@/components/Modals/PostComposerModal').then((m) => m.PostComposerModal),
+  { ssr: false }
+);
+
+const ImageLightboxModal = dynamic(
+  () => import('@/components/Modals/ImageLightboxModal').then((m) => m.ImageLightboxModal),
+  { ssr: false }
+);
+
+const COMMUNITY_FEED_PAGE_SIZE = 20;
+
+interface CommunityApiResponse {
+  posts: CommunityPost[];
+  hasMore: boolean;
+}
 
 export type CommunitySortFilter =
   'newest' | 'rating-desc' | 'rating-asc' | 'questions' | 'warnings';
@@ -64,7 +82,8 @@ export type CommunitySortFilter =
 export interface CommunityFeedViewProps {
   profile: StudentProfile;
   initialPosts: CommunityPost[];
-  companies: Company[];
+  initialHasMore?: boolean;
+  companies: CompanySummary[];
   anchorZones: StudentAnchorZone[];
   jobIdByCompanyId: Record<string, string>;
   initialCompose?: string;
@@ -97,37 +116,66 @@ function buildCommunityUrl(params: { companyId?: string; postId?: string }): str
   return query ? `/community?${query}` : '/community';
 }
 
-function CommunityPostCard({
+function buildCommunityApiUrl(params: {
+  companyId?: string;
+  sort: CommunitySortFilter;
+  q: string;
+  offset: number;
+  limit: number;
+}): string {
+  const qs = new URLSearchParams();
+  if (params.companyId) {
+    qs.set('companyId', params.companyId);
+  }
+  qs.set('sort', params.sort);
+  if (params.q.trim()) {
+    qs.set('q', params.q.trim());
+  }
+  qs.set('offset', String(params.offset));
+  qs.set('limit', String(params.limit));
+  return `/api/community?${qs.toString()}`;
+}
+
+const CommunityPostCard = memo(function CommunityPostCard({
   post,
   company,
   jobIdForCompany,
   isFocused,
   currentStudentId,
-  commentDraft,
   isSendingComment,
   isTogglingHelpful,
   isMessagingAuthor,
-  onDraftChange,
   onSendComment,
   onToggleHelpful,
   onMessageAuthor,
   onZoomImage,
 }: Readonly<{
   post: CommunityPost;
-  company: Company | undefined;
+  company: CompanySummary | undefined;
   jobIdForCompany: string | undefined;
   isFocused: boolean;
   currentStudentId: string;
-  commentDraft: string;
   isSendingComment: boolean;
   isTogglingHelpful: boolean;
   isMessagingAuthor: boolean;
-  onDraftChange: (value: string) => void;
-  onSendComment: () => void;
-  onToggleHelpful: () => void;
-  onMessageAuthor: () => void;
+  onSendComment: (postId: string, content: string) => Promise<boolean>;
+  onToggleHelpful: (postId: string) => void;
+  onMessageAuthor: (post: CommunityPost) => void;
   onZoomImage: (images: string[], index: number) => void;
 }>) {
+  const [commentDraft, setCommentDraft] = useState('');
+  const overallRating = useMemo(
+    () => (post.criteriaRatings ? computePostOverallRating(post.criteriaRatings) : null),
+    [post.criteriaRatings]
+  );
+
+  const submitComment = async () => {
+    const ok = await onSendComment(post.id, commentDraft);
+    if (ok) {
+      setCommentDraft('');
+    }
+  };
+
   return (
     <Card p="md" className={classes.postCard} mod={{ focused: isFocused }}>
       <Stack gap="sm">
@@ -192,7 +240,7 @@ function CommunityPostCard({
         </Title>
         <Text size="sm">{post.content}</Text>
 
-        {post.criteriaRatings ? (
+        {post.criteriaRatings && overallRating !== null ? (
           <Stack gap="xs">
             <Group gap="xs" align="center">
               <Badge
@@ -200,15 +248,9 @@ function CommunityPostCard({
                 leftSection={<IconStarFilled size={12} />}
                 className="app-tabular"
               >
-                {computePostOverallRating(post.criteriaRatings).toFixed(1)} / 5 sao
+                {overallRating.toFixed(1)} / 5 sao
               </Badge>
-              <Rating
-                value={computePostOverallRating(post.criteriaRatings)}
-                fractions={2}
-                readOnly
-                size="sm"
-                color="warning"
-              />
+              <Rating value={overallRating} fractions={2} readOnly size="sm" color="warning" />
             </Group>
             <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing="xs">
               {CRITERIA_RATING_ITEMS.map(({ key, label }) => {
@@ -243,6 +285,8 @@ function CommunityPostCard({
                   fallbackSrc={PHOTO_FALLBACK}
                   radius="sm"
                   fit="cover"
+                  loading="lazy"
+                  decoding="async"
                   className={classes.mediaThumb4x3}
                   alt={`Ảnh minh chứng ${idx + 1}`}
                 />
@@ -258,7 +302,7 @@ function CommunityPostCard({
             color="success"
             leftSection={<IconThumbUp size={14} />}
             disabled={isTogglingHelpful}
-            onClick={onToggleHelpful}
+            onClick={() => onToggleHelpful(post.id)}
           >
             Hữu ích ({post.helpfulCount})
           </Button>
@@ -270,7 +314,7 @@ function CommunityPostCard({
               color="brand"
               leftSection={<IconMessageCircle size={14} />}
               loading={isMessagingAuthor}
-              onClick={onMessageAuthor}
+              onClick={() => onMessageAuthor(post)}
             >
               Nhắn tin
             </Button>
@@ -307,11 +351,11 @@ function CommunityPostCard({
               placeholder="Viết bình luận hoặc câu hỏi của bạn..."
               value={commentDraft}
               disabled={isSendingComment}
-              onChange={(e) => onDraftChange(e.currentTarget.value)}
+              onChange={(e) => setCommentDraft(e.currentTarget.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                   e.preventDefault();
-                  onSendComment();
+                  void submitComment();
                 }
               }}
             />
@@ -320,7 +364,9 @@ function CommunityPostCard({
               variant="light"
               leftSection={<IconSend size={13} />}
               loading={isSendingComment}
-              onClick={onSendComment}
+              onClick={() => {
+                void submitComment();
+              }}
             >
               Gửi
             </Button>
@@ -329,11 +375,12 @@ function CommunityPostCard({
       </Stack>
     </Card>
   );
-}
+});
 
 export function CommunityFeedView({
   profile,
   initialPosts,
+  initialHasMore = false,
   companies,
   anchorZones,
   jobIdByCompanyId,
@@ -343,9 +390,15 @@ export function CommunityFeedView({
 }: Readonly<CommunityFeedViewProps>) {
   const router = useRouter();
   const [prevInitialPosts, setPrevInitialPosts] = useState<CommunityPost[]>(initialPosts);
+  const [prevInitialHasMore, setPrevInitialHasMore] = useState<boolean>(initialHasMore);
   const [posts, setPosts] = useState<CommunityPost[]>(initialPosts);
+  const [hasMore, setHasMore] = useState<boolean>(initialHasMore);
+  const [requiresServerQuery, setRequiresServerQuery] = useState<boolean>(initialHasMore);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [isLoadingFeed, setIsLoadingFeed] = useState(false);
   const [prevInitialCompose, setPrevInitialCompose] = useState<string | undefined>(initialCompose);
   const [composerOpened, setComposerOpened] = useState<boolean>(Boolean(initialCompose));
+  const [hasOpenedComposer, setHasOpenedComposer] = useState<boolean>(Boolean(initialCompose));
   const [prevInitialCompanyId, setPrevInitialCompanyId] = useState<string | undefined>(
     initialCompanyId
   );
@@ -353,7 +406,6 @@ export function CommunityFeedView({
   const [query, setQuery] = useState('');
   const [sortFilter, setSortFilter] = useState<CommunitySortFilter>('newest');
   const [debouncedQuery] = useDebouncedValue(query, 200);
-  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [sendingCommentPostId, setSendingCommentPostId] = useState<string | null>(null);
   const [togglingHelpfulPostId, setTogglingHelpfulPostId] = useState<string | null>(null);
   const [messagingPostId, setMessagingPostId] = useState<string | null>(null);
@@ -362,14 +414,40 @@ export function CommunityFeedView({
     index: number;
   } | null>(null);
 
-  if (initialPosts !== prevInitialPosts) {
+  const postsRef = useRef<CommunityPost[]>(posts);
+  const togglingHelpfulRef = useRef<string | null>(togglingHelpfulPostId);
+  const feedAbortRef = useRef<AbortController | null>(null);
+  const lastServerQueryKeyRef = useRef<string>(`${initialCompanyId ?? ''}|newest|`);
+
+  useEffect(() => {
+    postsRef.current = posts;
+  }, [posts]);
+
+  useEffect(() => {
+    togglingHelpfulRef.current = togglingHelpfulPostId;
+  }, [togglingHelpfulPostId]);
+
+  useEffect(
+    () => () => {
+      feedAbortRef.current?.abort();
+    },
+    []
+  );
+
+  if (initialPosts !== prevInitialPosts || initialHasMore !== prevInitialHasMore) {
     setPrevInitialPosts(initialPosts);
+    setPrevInitialHasMore(initialHasMore);
     setPosts(initialPosts);
+    setHasMore(initialHasMore);
+    if (initialHasMore) {
+      setRequiresServerQuery(true);
+    }
   }
 
   if (initialCompose !== prevInitialCompose) {
     setPrevInitialCompose(initialCompose);
     if (initialCompose) {
+      setHasOpenedComposer(true);
       setComposerOpened(true);
     }
   }
@@ -383,7 +461,101 @@ export function CommunityFeedView({
   const activeCompanyFilter = companyFilterId ? companyMap.get(companyFilterId) : undefined;
   const composerMode = resolveComposerMode(initialCompose);
 
+  const fetchCommunityPage = useCallback(
+    async (options: {
+      companyId?: string;
+      sort: CommunitySortFilter;
+      q: string;
+      offset: number;
+      append: boolean;
+    }) => {
+      feedAbortRef.current?.abort();
+      const controller = new AbortController();
+      feedAbortRef.current = controller;
+
+      if (options.append) {
+        setIsLoadingMore(true);
+      } else {
+        setIsLoadingFeed(true);
+      }
+
+      try {
+        const url = buildCommunityApiUrl({
+          companyId: options.companyId,
+          sort: options.sort,
+          q: options.q,
+          offset: options.offset,
+          limit: COMMUNITY_FEED_PAGE_SIZE,
+        });
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) {
+          throw new Error('Không thể tải danh sách bài viết.');
+        }
+        const data = (await response.json()) as CommunityApiResponse;
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        if (options.append) {
+          setPosts((prev) => {
+            const seen = new Set(prev.map((item) => item.id));
+            const uniqueIncoming = data.posts.filter((item) => !seen.has(item.id));
+            return [...prev, ...uniqueIncoming];
+          });
+        } else {
+          setPosts(data.posts);
+        }
+        setHasMore(Boolean(data.hasMore));
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return;
+        }
+        if (controller.signal.aborted) {
+          return;
+        }
+        notifications.show({
+          title: 'Tải bài viết thất bại',
+          message: error instanceof Error ? error.message : 'Đã có lỗi kết nối. Vui lòng thử lại.',
+          color: 'danger',
+        });
+      } finally {
+        if (feedAbortRef.current === controller) {
+          setIsLoadingMore(false);
+          setIsLoadingFeed(false);
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    const queryKey = `${companyFilterId}|${sortFilter}|${debouncedQuery.trim()}`;
+    if (queryKey === lastServerQueryKeyRef.current) {
+      return;
+    }
+    if (!requiresServerQuery) {
+      return;
+    }
+    lastServerQueryKeyRef.current = queryKey;
+    const timer = window.setTimeout(() => {
+      void fetchCommunityPage({
+        companyId: companyFilterId || undefined,
+        sort: sortFilter,
+        q: debouncedQuery,
+        offset: 0,
+        append: false,
+      });
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [companyFilterId, sortFilter, debouncedQuery, requiresServerQuery, fetchCommunityPage]);
+
   const filteredPosts = useMemo(() => {
+    if (requiresServerQuery) {
+      return posts;
+    }
+
     const q = debouncedQuery.trim().toLowerCase();
     const matched = posts.filter((post) => {
       if (companyFilterId && post.companyId !== companyFilterId) {
@@ -439,31 +611,38 @@ export function CommunityFeedView({
       }
       return Date.parse(b.createdAt) - Date.parse(a.createdAt);
     });
-  }, [posts, companyFilterId, debouncedQuery, companyMap, sortFilter]);
+  }, [posts, companyFilterId, debouncedQuery, companyMap, sortFilter, requiresServerQuery]);
 
-  const handleCloseComposer = () => {
+  const handleOpenComposer = useCallback(() => {
+    setHasOpenedComposer(true);
+    setComposerOpened(true);
+  }, []);
+
+  const handleCloseComposer = useCallback(() => {
     setComposerOpened(false);
     if (initialCompose) {
-      router.replace(
+      replaceUrlWithoutNavigation(
         buildCommunityUrl({
           companyId: companyFilterId || undefined,
           postId: initialPostId,
-        }),
-        { scroll: false }
+        })
       );
     }
-  };
+  }, [initialCompose, companyFilterId, initialPostId]);
 
-  const handleClearCompanyFilter = () => {
+  const handleClearCompanyFilter = useCallback(() => {
     setCompanyFilterId('');
-    router.replace(buildCommunityUrl({ postId: initialPostId }), { scroll: false });
-  };
+    if (initialCompanyId) {
+      setRequiresServerQuery(true);
+    }
+    replaceUrlWithoutNavigation(buildCommunityUrl({ postId: initialPostId }));
+  }, [initialCompanyId, initialPostId]);
 
-  const handleToggleHelpful = async (postId: string) => {
-    if (togglingHelpfulPostId === postId) {
+  const handleToggleHelpful = useCallback(async (postId: string) => {
+    if (togglingHelpfulRef.current === postId) {
       return;
     }
-    const target = posts.find((p) => p.id === postId);
+    const target = postsRef.current.find((p) => p.id === postId);
     if (!target) {
       return;
     }
@@ -473,6 +652,7 @@ export function CommunityFeedView({
     const optimisticByMe = !prevByMe;
     const optimisticCount = Math.max(0, prevCount + (optimisticByMe ? 1 : -1));
 
+    togglingHelpfulRef.current = postId;
     setTogglingHelpfulPostId(postId);
     setPosts((prev) =>
       prev.map((post) =>
@@ -521,95 +701,128 @@ export function CommunityFeedView({
         color: 'danger',
       });
     } finally {
+      togglingHelpfulRef.current = null;
       setTogglingHelpfulPostId(null);
     }
-  };
+  }, []);
 
-  const handleSendComment = async (postId: string) => {
-    const trimmed = (commentDrafts[postId] ?? '').trim();
-    if (!trimmed) {
-      return;
-    }
-    if (trimmed.length < 2) {
-      notifications.show({
-        title: 'Bình luận quá ngắn',
-        message: 'Bình luận cần ít nhất 2 ký tự.',
-        color: 'danger',
-      });
-      return;
-    }
+  const handleSendComment = useCallback(
+    async (postId: string, rawContent: string): Promise<boolean> => {
+      const trimmed = rawContent.trim();
+      if (!trimmed) {
+        return false;
+      }
+      if (trimmed.length < 2) {
+        notifications.show({
+          title: 'Bình luận quá ngắn',
+          message: 'Bình luận cần ít nhất 2 ký tự.',
+          color: 'danger',
+        });
+        return false;
+      }
 
-    setSendingCommentPostId(postId);
-    try {
-      const result = await addCommentAction({ postId, content: trimmed });
-      if (!result.ok) {
+      setSendingCommentPostId(postId);
+      try {
+        const result = await addCommentAction({ postId, content: trimmed });
+        if (!result.ok) {
+          notifications.show({
+            title: 'Không thể gửi bình luận',
+            message: result.error,
+            color: 'danger',
+          });
+          return false;
+        }
+
+        setPosts((prev) =>
+          prev.map((post) =>
+            post.id === postId
+              ? {
+                  ...post,
+                  comments: [
+                    ...post.comments,
+                    {
+                      id: result.data.commentId,
+                      authorName: profile.fullName,
+                      authorUniversity: profile.university,
+                      content: trimmed,
+                      createdAt: new Date().toISOString(),
+                    },
+                  ],
+                }
+              : post
+          )
+        );
+        return true;
+      } catch {
         notifications.show({
           title: 'Không thể gửi bình luận',
-          message: result.error,
+          message: 'Đã có lỗi kết nối. Vui lòng thử lại.',
           color: 'danger',
         });
-        return;
+        return false;
+      } finally {
+        setSendingCommentPostId(null);
       }
+    },
+    [profile.fullName, profile.university]
+  );
 
-      setPosts((prev) =>
-        prev.map((post) =>
-          post.id === postId
-            ? {
-                ...post,
-                comments: [
-                  ...post.comments,
-                  {
-                    id: result.data.commentId,
-                    authorName: profile.fullName,
-                    authorUniversity: profile.university,
-                    content: trimmed,
-                    createdAt: new Date().toISOString(),
-                  },
-                ],
-              }
-            : post
-        )
-      );
-      setCommentDrafts((prev) => ({ ...prev, [postId]: '' }));
-      router.refresh();
-    } catch {
-      notifications.show({
-        title: 'Không thể gửi bình luận',
-        message: 'Đã có lỗi kết nối. Vui lòng thử lại.',
-        color: 'danger',
-      });
-    } finally {
-      setSendingCommentPostId(null);
-    }
-  };
-
-  const handleMessageAuthor = async (post: CommunityPost) => {
-    setMessagingPostId(post.id);
-    try {
-      const result = await openOrCreateThreadAction({
-        peerId: post.authorId,
-        contextPostId: post.id,
-        ...(post.companyId ? { contextCompanyId: post.companyId } : {}),
-      });
-      if (!result.ok) {
+  const handleMessageAuthor = useCallback(
+    async (post: CommunityPost) => {
+      setMessagingPostId(post.id);
+      try {
+        const result = await openOrCreateThreadAction({
+          peerId: post.authorId,
+          contextPostId: post.id,
+          ...(post.companyId ? { contextCompanyId: post.companyId } : {}),
+        });
+        if (!result.ok) {
+          notifications.show({
+            title: 'Không thể mở cuộc trò chuyện',
+            message: result.error,
+            color: 'danger',
+          });
+          return;
+        }
+        router.push(`/messages?threadId=${result.data.threadId}`);
+      } catch {
         notifications.show({
           title: 'Không thể mở cuộc trò chuyện',
-          message: result.error,
+          message: 'Đã có lỗi kết nối. Vui lòng thử lại.',
           color: 'danger',
         });
-        return;
+      } finally {
+        setMessagingPostId(null);
       }
-      router.push(`/messages?threadId=${result.data.threadId}`);
-    } catch {
-      notifications.show({
-        title: 'Không thể mở cuộc trò chuyện',
-        message: 'Đã có lỗi kết nối. Vui lòng thử lại.',
-        color: 'danger',
-      });
-    } finally {
-      setMessagingPostId(null);
+    },
+    [router]
+  );
+
+  const handleZoomImage = useCallback((images: string[], index: number) => {
+    setLightboxState({ images, index });
+  }, []);
+
+  const handleLoadMore = useCallback(() => {
+    if (isLoadingMore || isLoadingFeed || !hasMore) {
+      return;
     }
-  };
+    setRequiresServerQuery(true);
+    void fetchCommunityPage({
+      companyId: companyFilterId || undefined,
+      sort: sortFilter,
+      q: debouncedQuery,
+      offset: postsRef.current.length,
+      append: true,
+    });
+  }, [
+    isLoadingMore,
+    isLoadingFeed,
+    hasMore,
+    fetchCommunityPage,
+    companyFilterId,
+    sortFilter,
+    debouncedQuery,
+  ]);
 
   return (
     <Stack gap="md">
@@ -637,7 +850,7 @@ export function CommunityFeedView({
             { value: 'warnings', label: 'Chỉ hiện cảnh báo / phốt' },
           ]}
         />
-        <Button leftSection={<IconPlus size={17} />} onClick={() => setComposerOpened(true)}>
+        <Button leftSection={<IconPlus size={17} />} onClick={handleOpenComposer}>
           Đăng bài
         </Button>
       </Group>
@@ -678,42 +891,52 @@ export function CommunityFeedView({
               jobIdForCompany={post.companyId ? jobIdByCompanyId[post.companyId] : undefined}
               isFocused={initialPostId === post.id}
               currentStudentId={profile.id}
-              commentDraft={commentDrafts[post.id] ?? ''}
               isSendingComment={sendingCommentPostId === post.id}
               isTogglingHelpful={togglingHelpfulPostId === post.id}
               isMessagingAuthor={messagingPostId === post.id}
-              onDraftChange={(val) => setCommentDrafts((prev) => ({ ...prev, [post.id]: val }))}
-              onSendComment={() => {
-                void handleSendComment(post.id);
-              }}
-              onToggleHelpful={() => {
-                void handleToggleHelpful(post.id);
-              }}
-              onMessageAuthor={() => {
-                void handleMessageAuthor(post);
-              }}
-              onZoomImage={(images, index) => setLightboxState({ images, index })}
+              onSendComment={handleSendComment}
+              onToggleHelpful={handleToggleHelpful}
+              onMessageAuthor={handleMessageAuthor}
+              onZoomImage={handleZoomImage}
             />
           ))
         )}
+
+        {hasMore ? (
+          <Group justify="center">
+            <Button
+              variant="light"
+              color="brand"
+              loading={isLoadingMore}
+              disabled={isLoadingFeed}
+              onClick={handleLoadMore}
+            >
+              Tải thêm bài viết
+            </Button>
+          </Group>
+        ) : null}
       </Stack>
 
-      <PostComposerModal
-        opened={composerOpened}
-        onClose={handleCloseComposer}
-        companies={companies}
-        anchorZones={anchorZones}
-        prefillCompanyId={companyFilterId || undefined}
-        initialMode={composerMode}
-      />
+      {hasOpenedComposer ? (
+        <PostComposerModal
+          opened={composerOpened}
+          onClose={handleCloseComposer}
+          companies={companies}
+          anchorZones={anchorZones}
+          prefillCompanyId={companyFilterId || undefined}
+          initialMode={composerMode}
+        />
+      ) : null}
 
-      <ImageLightboxModal
-        opened={Boolean(lightboxState)}
-        images={lightboxState?.images ?? []}
-        initialIndex={lightboxState?.index ?? 0}
-        altPrefix="Ảnh minh chứng thực tế"
-        onClose={() => setLightboxState(null)}
-      />
+      {lightboxState ? (
+        <ImageLightboxModal
+          opened
+          images={lightboxState.images}
+          initialIndex={lightboxState.index}
+          altPrefix="Ảnh minh chứng thực tế"
+          onClose={() => setLightboxState(null)}
+        />
+      ) : null}
     </Stack>
   );
 }

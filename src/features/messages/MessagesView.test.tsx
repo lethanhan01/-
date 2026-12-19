@@ -234,9 +234,10 @@ describe('MessagesView (MH-05)', () => {
 
     expect(secondThreadBtn).toHaveAttribute('aria-current', 'true');
     expect(firstThreadBtn).not.toHaveAttribute('aria-current', 'true');
-    expect(mockRouter.replace).toHaveBeenCalledWith(`/messages?threadId=${THREAD_2_ID}`, {
-      scroll: false,
-    });
+    expect(window.location.pathname + window.location.search).toBe(
+      `/messages?threadId=${THREAD_2_ID}`
+    );
+    expect(mockRouter.replace).not.toHaveBeenCalled();
 
     await waitFor(() => {
       expect(mockMarkThreadReadAction).toHaveBeenCalledWith(THREAD_2_ID);
@@ -344,6 +345,67 @@ describe('MessagesView (MH-05)', () => {
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('backs off idle polling from 4s to 8s after 3 empty polls and polls immediately when tab becomes visible again', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn().mockImplementation(async () => {
+        return new Response(JSON.stringify({ messages: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      render(
+        <>
+          <Notifications />
+          <MessagesView
+            profile={SAMPLE_PROFILE}
+            initialThreads={SAMPLE_THREADS}
+            companies={SAMPLE_COMPANIES}
+            posts={SAMPLE_POSTS}
+            contextJobIdByCompanyId={{ [COMPANY_1_ID]: JOB_1_ID }}
+            initialThreadId={THREAD_1_ID}
+          />
+        </>
+      );
+
+      // 3 empty polls at 4000ms each
+      for (let i = 1; i <= 3; i += 1) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(4000);
+        });
+        expect(fetchMock).toHaveBeenCalledTimes(i);
+      }
+
+      // Backed off to 8000ms: after 4000ms no 4th poll yet, after another 4000ms -> 4th poll fires
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+
+      // Hide then restore tab visibility -> immediate catch-up poll
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      vi.useRealTimers();
+    }
   });
 
   it('hydrates thread timestamps without mismatch when client clock crosses midnight relative to server initialTodayDateStr', async () => {

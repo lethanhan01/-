@@ -52,10 +52,11 @@ yarn test
 
 ## Tài khoản demo (sau khi chạy `yarn db:seed`)
 
-| Vai trò | Email | Mật khẩu |
-|---|---|---|
-| Sinh viên 1 (HCMUT) | `minhanh@hcmut.edu.vn` | `123456` |
-| Sinh viên 2 (UEH) | `hoangnam@ueh.edu.vn` | `123456` |
+| Vai trò             | Email                      | Mật khẩu |
+| ------------------- | -------------------------- | -------- |
+| Sinh viên 1 (HCMUT) | `minhanh@hcmut.edu.vn`     | `123456` |
+| Sinh viên 2 (UEH)   | `hoangnam@ueh.edu.vn`      | `123456` |
+| Sinh viên 3 (HUST)  | `nguyenhuybn253@gmail.com` | `123456` |
 
 ## Tài liệu dự án
 

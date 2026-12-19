@@ -1,23 +1,26 @@
 import 'server-only';
 
 import { asc, eq } from 'drizzle-orm';
+import { cache } from 'react';
 import { blocksToBusyMap, createEmptyBusyMap } from '@/domain/scheduleParser';
 import { uuidSchema } from '@/domain/schemas';
 import type {
   ApplicationRecord,
+  BusyBlockInput,
   BusyScheduleMap,
   CommunityPost,
   StudentAnchorZone,
 } from '@/domain/types';
+import { CACHE_TAGS, createCachedLoader } from '@/server/cache/dataCache';
 import { getDb } from '@/server/db';
 import { withDbRetry } from '@/server/db/retry';
 import { anchorZones, studentBusyBlocks } from '@/server/db/schema';
 import { getUserApplications } from './applications';
 import { getCommunityPostsByAuthorId } from './community';
 
-export async function getBusyScheduleByUserId(userId: string): Promise<BusyScheduleMap> {
+export const getBusyBlocksByUserId = cache(async (userId: string): Promise<BusyBlockInput[]> => {
   if (!uuidSchema.safeParse(userId).success) {
-    return createEmptyBusyMap();
+    return [];
   }
 
   const db = getDb();
@@ -32,8 +35,21 @@ export async function getBusyScheduleByUserId(userId: string): Promise<BusySched
       .where(eq(studentBusyBlocks.profileId, userId))
   );
 
-  return blocksToBusyMap(rows);
-}
+  return rows.map((row) => ({
+    weekday: row.weekday,
+    startMinute: row.startMinute,
+    endMinute: row.endMinute,
+  }));
+});
+
+export const getBusyScheduleByUserId = cache(async (userId: string): Promise<BusyScheduleMap> => {
+  if (!uuidSchema.safeParse(userId).success) {
+    return createEmptyBusyMap();
+  }
+
+  const blocks = await getBusyBlocksByUserId(userId);
+  return blocksToBusyMap(blocks);
+});
 
 export async function getUserActivityHistory(userId: string): Promise<{
   applications: ApplicationRecord[];
@@ -51,7 +67,7 @@ export async function getUserActivityHistory(userId: string): Promise<{
   return { applications, myPosts };
 }
 
-export async function getAnchorZones(): Promise<StudentAnchorZone[]> {
+async function queryAnchorZonesUncached(): Promise<StudentAnchorZone[]> {
   const db = getDb();
   const rows = await withDbRetry(() =>
     db.select().from(anchorZones).orderBy(asc(anchorZones.label))
@@ -64,3 +80,12 @@ export async function getAnchorZones(): Promise<StudentAnchorZone[]> {
     lng: row.lng,
   }));
 }
+
+const loadCachedAnchorZones = createCachedLoader(queryAnchorZonesUncached, ['anchor-zones-v1'], {
+  tags: [CACHE_TAGS.ANCHOR_ZONES],
+  revalidate: 3600,
+});
+
+export const getAnchorZones = cache(async (): Promise<StudentAnchorZone[]> => {
+  return loadCachedAnchorZones();
+});

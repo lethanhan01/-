@@ -978,4 +978,87 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
       expect(screen.getByTestId('job-open-map-mock')).toHaveAttribute('data-anchor-label', '');
     });
   });
+
+  it('MH-01 Perf: debounces rapid shift filter clicks into a single /api/jobs fetch', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      return new Response(
+        JSON.stringify({
+          items: [SAMPLE_MAP_ITEMS[0]],
+          anchorPoint: SAMPLE_ANCHOR_POINT,
+          dedupeStats: SAMPLE_DEDUPE_STATS,
+          syncedAt: '2026-04-10T10:15:00.000Z',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <JobsMapView
+        initialItems={SAMPLE_MAP_ITEMS}
+        anchorPoint={SAMPLE_ANCHOR_POINT}
+        dedupeStats={SAMPLE_DEDUPE_STATS}
+        initialSyncedAt="2026-04-10T09:00:00.000Z"
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /Mở bộ lọc/i }));
+    await user.click(screen.getByText('Ca Sáng'));
+    await user.click(screen.getByText('Ca Chiều'));
+    await user.click(screen.getByText('Ca Tối'));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+    const calledUrl = String(fetchMock.mock.calls[0]?.[0] ?? '');
+    expect(calledUrl).toContain('periods=morning%2Cafternoon%2Cevening');
+  });
+
+  it('MH-01 Perf: skips duplicate /api/jobs fetch when initial GPS is within 100m of SSR anchorPoint', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: vi.fn((success: PositionCallback) => {
+          success({
+            coords: {
+              latitude: SAMPLE_ANCHOR_POINT.lat + 0.0002,
+              longitude: SAMPLE_ANCHOR_POINT.lng + 0.0002,
+              accuracy: 15,
+              altitude: null,
+              altitudeAccuracy: null,
+              heading: null,
+              speed: null,
+              toJSON: () => ({}),
+            },
+            timestamp: Date.now(),
+            toJSON: () => ({}),
+          });
+        }),
+      },
+    });
+
+    render(
+      <JobsMapView
+        initialItems={SAMPLE_MAP_ITEMS}
+        anchorPoint={SAMPLE_ANCHOR_POINT}
+        dedupeStats={SAMPLE_DEDUPE_STATS}
+        initialSyncedAt="2026-04-10T09:00:00.000Z"
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /Định vị thử nghiệm/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('job-open-map-mock')).toHaveAttribute(
+        'data-location-source',
+        'gps'
+      );
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

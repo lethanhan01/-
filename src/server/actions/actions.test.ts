@@ -7,6 +7,7 @@ vi.mock('server-only', () => ({}));
 
 const {
   mockRevalidatePath,
+  mockRevalidateTag,
   mockHeaders,
   mockSignInWithPassword,
   mockSignUp,
@@ -19,6 +20,7 @@ const {
   mockGetDb,
 } = vi.hoisted(() => ({
   mockRevalidatePath: vi.fn(),
+  mockRevalidateTag: vi.fn(),
   mockHeaders: vi.fn(
     async () => new Headers({ host: 'localhost:3000', 'x-forwarded-proto': 'http' })
   ),
@@ -38,6 +40,7 @@ const {
 
 vi.mock('next/cache', () => ({
   revalidatePath: mockRevalidatePath,
+  revalidateTag: mockRevalidateTag,
 }));
 
 vi.mock('next/headers', () => ({
@@ -617,6 +620,10 @@ describe('Server Actions', () => {
       });
 
       expect(result).toEqual({ ok: true, data: { commentId } });
+      expect(mockRequireOnboardedUser).toHaveBeenCalledWith({
+        mode: 'throw',
+        verification: 'claims',
+      });
       expect(mockRevalidatePath).toHaveBeenCalledWith('/community');
       expect(mockRevalidatePath).toHaveBeenCalledWith('/jobs', 'layout');
       expect(mockRevalidatePath).toHaveBeenCalledWith('/profile');
@@ -632,6 +639,10 @@ describe('Server Actions', () => {
 
       const addResult = await toggleHelpfulAction(POST_ID);
       expect(addResult).toEqual({ ok: true, data: { helpfulByMe: true, helpfulCount: 1 } });
+      expect(mockRequireOnboardedUser).toHaveBeenCalledWith({
+        mode: 'throw',
+        verification: 'claims',
+      });
       expect(addMock.insertedRecords).toHaveLength(1);
       expect(addMock.updatedRecords[0]?.values).toEqual({ helpfulCount: 1 });
 
@@ -683,6 +694,7 @@ describe('Server Actions', () => {
       });
 
       expect(result).toEqual({ ok: true, data: { jobId: JOB_ID, companyId: COMPANY_ID } });
+      expect(mockRevalidateTag).toHaveBeenCalledWith('companies-directory', 'max');
       expect(db.transaction).toHaveBeenCalledTimes(1);
       // 4 inserts: company, job_listings, job_shifts, job_edit_history
       expect(insertedRecords).toHaveLength(4);
@@ -743,7 +755,6 @@ describe('Server Actions', () => {
         selectQueue: [
           [{ id: JOB_ID, companyId: COMPANY_ID }],
           [{ id: SHIFT_ID, label: 'Ca Tối T2-T4-T6 (18:00 - 22:00)' }],
-          [],
         ],
         insertQueue: [[{ id: appId }]],
       });
@@ -771,31 +782,9 @@ describe('Server Actions', () => {
         status: 'submitted',
         attachmentPath: `${USER_ID}/${FILE_ID}.pdf`,
       });
-
-      const duplicateDb = createMockDb({
-        selectQueue: [
-          [{ id: JOB_ID, companyId: COMPANY_ID }],
-          [{ id: SHIFT_ID, label: 'Ca Tối T2-T4-T6 (18:00 - 22:00)' }],
-          [{ id: appId }],
-        ],
-      });
-      mockGetDb.mockReturnValue(duplicateDb.db);
-
-      const duplicateResult = await submitApplicationAction({
-        jobId: JOB_ID,
-        selectedShiftIds: [SHIFT_ID],
-        applicantName: 'Nguyễn Minh Anh',
-        university: TEST_UNIVERSITY,
-        phone: '0912345678',
-        email: 'minhanh@sis.hust.edu.vn',
-        confirmedTerms: true,
-      });
-
-      expect(duplicateResult.ok).toBe(false);
-      expect(duplicateDb.insertedRecords).toHaveLength(0);
     });
 
-    it('submitApplicationAction maps concurrent Postgres 23505 unique violation (direct and cause-wrapped) to duplicate error', async () => {
+    it('submitApplicationAction maps concurrent Postgres 23505 unique violation (direct and cause-wrapped) to duplicate error without pre-insert SELECT', async () => {
       const payload = {
         jobId: JOB_ID,
         selectedShiftIds: [SHIFT_ID],
@@ -816,7 +805,6 @@ describe('Server Actions', () => {
         selectQueue: [
           [{ id: JOB_ID, companyId: COMPANY_ID }],
           [{ id: SHIFT_ID, label: 'Ca Tối T2-T4-T6 (18:00 - 22:00)' }],
-          [],
         ],
         insertErrors: [directUniqueError],
       });
@@ -835,7 +823,6 @@ describe('Server Actions', () => {
         selectQueue: [
           [{ id: JOB_ID, companyId: COMPANY_ID }],
           [{ id: SHIFT_ID, label: 'Ca Tối T2-T4-T6 (18:00 - 22:00)' }],
-          [],
         ],
         insertErrors: [wrappedUniqueError],
       });
@@ -867,6 +854,7 @@ describe('Server Actions', () => {
       });
 
       expect(result).toEqual({ ok: true, data: { reportId } });
+      expect(mockRevalidateTag).toHaveBeenCalledWith('companies-directory', 'max');
       expect(insertedRecords).toHaveLength(1);
       // 2 updates: companies.warningFlag + profiles.reputationPoints
       expect(updatedRecords).toHaveLength(2);
@@ -990,6 +978,10 @@ describe('Server Actions', () => {
       const result = await markThreadReadAction(THREAD_ID);
 
       expect(result).toEqual({ ok: true, data: undefined });
+      expect(mockRequireOnboardedUser).toHaveBeenCalledWith({
+        mode: 'throw',
+        verification: 'claims',
+      });
       expect(insertedRecords).toHaveLength(1);
       expect(mockRevalidatePath).not.toHaveBeenCalled();
     });

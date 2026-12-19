@@ -1,6 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   IconAlertTriangle,
@@ -41,9 +42,6 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { ImageLightboxModal } from '@/components/Modals/ImageLightboxModal';
-import { PostComposerModal } from '@/components/Modals/PostComposerModal';
-import { ReportModal } from '@/components/Modals/ReportModal';
 import { TrustBadge } from '@/components/TrustBadge/TrustBadge';
 import { PHOTO_FALLBACK } from '@/domain/constants';
 import {
@@ -60,11 +58,27 @@ import type {
   CanonicalJob,
   CommunityPost,
   Company,
+  CompanySummary,
   PostType,
   StudentAnchorZone,
 } from '@/domain/types';
 import { formatDateTimeVi, formatDateVi } from '@/lib/format';
 import classes from './JobDetailView.module.css';
+
+const PostComposerModal = dynamic(
+  () => import('@/components/Modals/PostComposerModal').then((m) => m.PostComposerModal),
+  { ssr: false }
+);
+
+const ImageLightboxModal = dynamic(
+  () => import('@/components/Modals/ImageLightboxModal').then((m) => m.ImageLightboxModal),
+  { ssr: false }
+);
+
+const ReportModal = dynamic(
+  () => import('@/components/Modals/ReportModal').then((m) => m.ReportModal),
+  { ssr: false }
+);
 
 export interface JobDetailViewProps {
   job: CanonicalJob;
@@ -72,7 +86,7 @@ export interface JobDetailViewProps {
   scheduleMatch: JobScheduleMatch;
   companyPosts: CommunityPost[];
   existingApplication: ApplicationRecord | null;
-  allCompanies: Company[];
+  allCompanies: CompanySummary[];
   anchorZones: StudentAnchorZone[];
 }
 
@@ -210,6 +224,8 @@ function WorkplaceMediaCard({
                     fallbackSrc={PHOTO_FALLBACK}
                     radius="md"
                     fit="cover"
+                    loading="lazy"
+                    decoding="async"
                     className={classes.mediaThumb4x3}
                     alt={photo.caption}
                   />
@@ -228,6 +244,8 @@ function WorkplaceMediaCard({
                       fallbackSrc={PHOTO_FALLBACK}
                       radius="sm"
                       fit="cover"
+                      loading="lazy"
+                      decoding="async"
                       className={classes.mediaThumb4x3}
                       alt={company.videoPreview.title}
                     />
@@ -528,6 +546,8 @@ function CompanyRatingSummaryCard({
                                   fallbackSrc={PHOTO_FALLBACK}
                                   radius="sm"
                                   fit="cover"
+                                  loading="lazy"
+                                  decoding="async"
                                   className={classes.mediaThumb4x3}
                                   alt={`Ảnh minh chứng đánh giá ${idx + 1}`}
                                 />
@@ -707,13 +727,25 @@ export function JobDetailView({
   allCompanies,
   anchorZones,
 }: Readonly<JobDetailViewProps>) {
-  const [reportOpened, { open: openReport, close: closeReport }] = useDisclosure(false);
+  const [reportOpened, { open: openReportRaw, close: closeReport }] = useDisclosure(false);
+  const [hasOpenedReport, setHasOpenedReport] = useState(false);
   const [videoOpened, { open: openVideo, close: closeVideo }] = useDisclosure(false);
-  const [composerOpened, { open: openComposer, close: closeComposer }] = useDisclosure(false);
+  const [composerOpened, { open: openComposerRaw, close: closeComposer }] = useDisclosure(false);
+  const [hasOpenedComposer, setHasOpenedComposer] = useState(false);
   const [lightboxState, setLightboxState] = useState<{
     images: string[];
     index: number;
   } | null>(null);
+
+  const openReport = useCallback(() => {
+    setHasOpenedReport(true);
+    openReportRaw();
+  }, [openReportRaw]);
+
+  const openComposer = useCallback(() => {
+    setHasOpenedComposer(true);
+    openComposerRaw();
+  }, [openComposerRaw]);
 
   const ratingStats = useMemo(
     () => computeCompanyRatingStats(company.id, companyPosts),
@@ -831,31 +863,37 @@ export function JobDetailView({
         </Grid.Col>
       </Grid>
 
-      <PostComposerModal
-        opened={composerOpened}
-        onClose={closeComposer}
-        companies={composerCompanies}
-        anchorZones={anchorZones}
-        prefillCompanyId={company.id}
-        lockCompany
-        initialMode="review"
-      />
+      {hasOpenedComposer ? (
+        <PostComposerModal
+          opened={composerOpened}
+          onClose={closeComposer}
+          companies={composerCompanies}
+          anchorZones={anchorZones}
+          prefillCompanyId={company.id}
+          lockCompany
+          initialMode="review"
+        />
+      ) : null}
 
-      <ImageLightboxModal
-        opened={Boolean(lightboxState)}
-        images={lightboxState?.images ?? []}
-        initialIndex={lightboxState?.index ?? 0}
-        altPrefix="Ảnh minh chứng thực tế"
-        onClose={() => setLightboxState(null)}
-      />
+      {lightboxState ? (
+        <ImageLightboxModal
+          opened
+          images={lightboxState.images}
+          initialIndex={lightboxState.index}
+          altPrefix="Ảnh minh chứng thực tế"
+          onClose={() => setLightboxState(null)}
+        />
+      ) : null}
 
-      <ReportModal
-        opened={reportOpened}
-        onClose={closeReport}
-        companyId={company.id}
-        companyName={company.name}
-        jobId={job.id}
-      />
+      {hasOpenedReport ? (
+        <ReportModal
+          opened={reportOpened}
+          onClose={closeReport}
+          companyId={company.id}
+          companyName={company.name}
+          jobId={job.id}
+        />
+      ) : null}
 
       {company.videoPreview ? (
         <Modal
@@ -870,6 +908,8 @@ export function JobDetailView({
               fallbackSrc={PHOTO_FALLBACK}
               radius="md"
               fit="cover"
+              loading="lazy"
+              decoding="async"
               className={classes.mediaThumb4x3}
               alt={company.videoPreview.title}
             />

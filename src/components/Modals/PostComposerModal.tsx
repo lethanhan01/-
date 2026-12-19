@@ -1,6 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import '@mantine/dropzone/styles.css';
+
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   IconAlertTriangle,
@@ -38,7 +40,7 @@ import { useForm } from '@mantine/form';
 import { notifications } from '@mantine/notifications';
 import { MAX_EVIDENCE_IMAGES, MAX_IMAGE_BYTES } from '@/domain/constants';
 import { CRITERIA_RATING_ITEMS } from '@/domain/jobLogic';
-import type { Company, ShiftPeriod, StudentAnchorZone } from '@/domain/types';
+import type { CompanySummary, ShiftPeriod, StudentAnchorZone } from '@/domain/types';
 import { uploadFileViaSignedUrl } from '@/lib/uploads';
 import { createPostAction } from '@/server/actions/community';
 import { shareTrustedJobAction } from '@/server/actions/jobs';
@@ -49,7 +51,7 @@ export type ComposerMode = 'review' | 'qa' | 'share';
 export interface PostComposerModalProps {
   opened: boolean;
   onClose: () => void;
-  companies: Company[];
+  companies: CompanySummary[];
   anchorZones: StudentAnchorZone[];
   prefillCompanyId?: string;
   lockCompany?: boolean;
@@ -91,6 +93,7 @@ interface UploadedEvidenceItem {
   id: string;
   path: string;
   previewUrl: string;
+  isObjectUrl: boolean;
 }
 
 interface CompanyOption {
@@ -171,6 +174,8 @@ function EvidenceImageUploader({
                 src={img.previewUrl}
                 radius="sm"
                 fit="cover"
+                loading="lazy"
+                decoding="async"
                 className={classes.previewThumb4x3}
                 alt={`Minh chứng ${idx + 1}`}
               />
@@ -194,12 +199,32 @@ function EvidenceImageUploader({
   );
 }
 
+function revokeObjectUrlIfNeeded(item: UploadedEvidenceItem) {
+  if (item.isObjectUrl && typeof URL.revokeObjectURL === 'function') {
+    URL.revokeObjectURL(item.previewUrl);
+  }
+}
+
 function useEvidenceUploader() {
   const [evidenceImages, setEvidenceImages] = useState<UploadedEvidenceItem[]>([]);
   const [uploadingImages, setUploadingImages] = useState(false);
+  const evidenceImagesRef = useRef<UploadedEvidenceItem[]>(evidenceImages);
+
+  useEffect(() => {
+    evidenceImagesRef.current = evidenceImages;
+  }, [evidenceImages]);
+
+  useEffect(
+    () => () => {
+      for (const item of evidenceImagesRef.current) {
+        revokeObjectUrlIfNeeded(item);
+      }
+    },
+    []
+  );
 
   const handleDropEvidence = async (files: File[]) => {
-    const remainingSlots = MAX_EVIDENCE_IMAGES - evidenceImages.length;
+    const remainingSlots = MAX_EVIDENCE_IMAGES - evidenceImagesRef.current.length;
     if (remainingSlots <= 0) {
       return;
     }
@@ -207,17 +232,26 @@ function useEvidenceUploader() {
     const selected = files.slice(0, remainingSlots);
     setUploadingImages(true);
     try {
-      const uploadedItems: UploadedEvidenceItem[] = [];
-      for (const file of selected) {
-        const uploaded = await uploadFileViaSignedUrl(file, 'evidence-images');
-        const previewUrl = uploaded.publicUrl || URL.createObjectURL(file);
-        uploadedItems.push({
-          id: nextEvidenceId(),
-          path: uploaded.path,
-          previewUrl,
-        });
-      }
-      setEvidenceImages((prev) => [...prev, ...uploadedItems].slice(0, MAX_EVIDENCE_IMAGES));
+      const uploadedItems = await Promise.all(
+        selected.map(async (file): Promise<UploadedEvidenceItem> => {
+          const uploaded = await uploadFileViaSignedUrl(file, 'evidence-images');
+          const hasPublicUrl = Boolean(uploaded.publicUrl);
+          return {
+            id: nextEvidenceId(),
+            path: uploaded.path,
+            previewUrl: uploaded.publicUrl || URL.createObjectURL(file),
+            isObjectUrl: !hasPublicUrl,
+          };
+        })
+      );
+      setEvidenceImages((prev) => {
+        const merged = [...prev, ...uploadedItems];
+        const kept = merged.slice(0, MAX_EVIDENCE_IMAGES);
+        for (const dropped of merged.slice(MAX_EVIDENCE_IMAGES)) {
+          revokeObjectUrlIfNeeded(dropped);
+        }
+        return kept;
+      });
     } catch (error) {
       notifications.show({
         title: 'Tải ảnh thất bại',
@@ -233,11 +267,22 @@ function useEvidenceUploader() {
   };
 
   const handleRemoveEvidence = (id: string) => {
-    setEvidenceImages((prev) => prev.filter((item) => item.id !== id));
+    setEvidenceImages((prev) => {
+      const removed = prev.find((item) => item.id === id);
+      if (removed) {
+        revokeObjectUrlIfNeeded(removed);
+      }
+      return prev.filter((item) => item.id !== id);
+    });
   };
 
   const resetEvidence = () => {
-    setEvidenceImages([]);
+    setEvidenceImages((prev) => {
+      for (const item of prev) {
+        revokeObjectUrlIfNeeded(item);
+      }
+      return [];
+    });
   };
 
   return {
@@ -611,7 +656,7 @@ export function ShareJobComposerForm({
   onClose,
   onCreated,
 }: Readonly<{
-  companies: Company[];
+  companies: CompanySummary[];
   anchorZones: StudentAnchorZone[];
   companyOptions: CompanyOption[];
   defaultCompanyId: string;
@@ -844,7 +889,7 @@ function PostComposerBody({
   onClose,
   onCreated,
 }: Readonly<{
-  companies: Company[];
+  companies: CompanySummary[];
   anchorZones: StudentAnchorZone[];
   prefillCompanyId?: string;
   lockCompany?: boolean;

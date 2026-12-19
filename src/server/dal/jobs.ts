@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, lte, type SQL } from 'drizzle-orm';
 import {
   computeJobScheduleMatch,
   deduplicateAndFilterJobs,
@@ -14,11 +14,14 @@ import type {
   CanonicalJob,
   CommunityPost,
   Company,
+  CompanySummary,
   DedupeStats,
   JobShift,
   JobStatus,
   MapJobItem,
+  MapJobSummary,
   RawJobListing,
+  RawJobSummary,
   ShiftPeriod,
   StudentAnchorPoint,
   StudentAnchorZone,
@@ -37,7 +40,13 @@ import {
   type JobShiftRow,
 } from '@/server/db/schema';
 import { getExistingApplicationForJob } from './applications';
-import { getCommunityPostsByCompanyId, loadCompaniesWithPhotos, mapCompanyRow } from './community';
+import {
+  type CompanySummaryRow,
+  getCachedCompanyDirectory,
+  getCommunityPostsByCompanyId,
+  mapCompanyRow,
+  mapCompanySummaryRow,
+} from './community';
 import { getAnchorZones, getBusyScheduleByUserId } from './profile';
 import { mapAnchorPointFromRow } from './profileMapper';
 
@@ -60,7 +69,7 @@ export interface JobDetailPayload {
   scheduleMatch: JobScheduleMatch;
   companyPosts: CommunityPost[];
   existingApplication: ApplicationRecord | null;
-  allCompanies: Company[];
+  allCompanies: CompanySummary[];
   anchorZones: StudentAnchorZone[];
 }
 
@@ -72,6 +81,41 @@ export interface JobApplyPayload {
   existingApplication: ApplicationRecord | null;
 }
 
+type SlimJobListingRow = Pick<
+  JobListingRow,
+  | 'id'
+  | 'dedupeKey'
+  | 'companyId'
+  | 'title'
+  | 'hourlyWageVnd'
+  | 'payCycle'
+  | 'sourceName'
+  | 'status'
+  | 'postedAt'
+  | 'updatedAt'
+  | 'expiresAt'
+>;
+
+type SiblingJobRow = Pick<JobListingRow, 'id' | 'sourceName' | 'expiresAt'>;
+
+export function computeGeoBoundingBox(
+  lat: number,
+  lng: number,
+  radiusKm: number
+): { minLat: number; maxLat: number; minLng: number; maxLng: number } {
+  const safeRadiusKm = Math.max(0, radiusKm) * 1.02;
+  const deltaLat = safeRadiusKm / 110.574;
+  const cosLat = Math.max(0.01, Math.cos((lat * Math.PI) / 180));
+  const deltaLng = safeRadiusKm / (111.32 * cosLat);
+
+  return {
+    minLat: Math.max(-90, lat - deltaLat),
+    maxLat: Math.min(90, lat + deltaLat),
+    minLng: Math.max(-180, lng - deltaLng),
+    maxLng: Math.min(180, lng + deltaLng),
+  };
+}
+
 function normalizeSearchToken(value: string): string {
   return value
     .trim()
@@ -80,11 +124,18 @@ function normalizeSearchToken(value: string): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
-function mapRawJobListing(
-  row: JobListingRow,
-  shifts: JobShiftRow[],
-  history: JobEditHistoryRow[]
-): RawJobListing {
+function mapShiftRows(shifts: JobShiftRow[]): JobShift[] {
+  return shifts.map((shift) => ({
+    id: shift.id,
+    label: shift.label,
+    days: shift.days,
+    startHour: shift.startHour,
+    endHour: shift.endHour,
+    period: shift.period,
+  }));
+}
+
+function mapRawJobSummary(row: SlimJobListingRow, shifts: JobShift[] = []): RawJobSummary {
   return {
     id: row.id,
     dedupeKey: row.dedupeKey,
@@ -92,14 +143,22 @@ function mapRawJobListing(
     title: row.title,
     hourlyWageVnd: row.hourlyWageVnd,
     payCycle: row.payCycle,
-    shifts: shifts.map((shift) => ({
-      id: shift.id,
-      label: shift.label,
-      days: shift.days,
-      startHour: shift.startHour,
-      endHour: shift.endHour,
-      period: shift.period,
-    })),
+    shifts,
+    sourceName: row.sourceName,
+    status: row.status,
+    postedAt: row.postedAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    expiresAt: row.expiresAt.toISOString(),
+  };
+}
+
+function mapRawJobListing(
+  row: JobListingRow,
+  shifts: JobShiftRow[],
+  history: JobEditHistoryRow[]
+): RawJobListing {
+  return {
+    ...mapRawJobSummary(row, mapShiftRows(shifts)),
     description: row.description,
     contractTerms: {
       hasWrittenContract: row.hasWrittenContract,
@@ -107,11 +166,6 @@ function mapRawJobListing(
       holdIdCard: row.holdIdCard,
       probationNote: row.probationNote,
     },
-    sourceName: row.sourceName,
-    status: row.status,
-    postedAt: row.postedAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-    expiresAt: row.expiresAt.toISOString(),
     editHistory: [...history]
       .sort((a, b) => a.editedAt.getTime() - b.editedAt.getTime())
       .map((entry) => ({
@@ -123,7 +177,7 @@ function mapRawJobListing(
 
 function buildCanonicalJobDetail(
   targetRow: JobListingRow,
-  siblingRows: JobListingRow[],
+  siblingRows: SiblingJobRow[],
   shiftRows: JobShiftRow[],
   historyRows: JobEditHistoryRow[]
 ): CanonicalJob {
@@ -143,7 +197,11 @@ function buildCanonicalJobDetail(
   };
 }
 
-function matchesSearchQuery(job: CanonicalJob, company: Company, rawQuery: string): boolean {
+function matchesSearchQuery(
+  job: MapJobSummary,
+  company: CompanySummary,
+  rawQuery: string
+): boolean {
   const query = normalizeSearchToken(rawQuery);
   if (!query) {
     return true;
@@ -165,22 +223,31 @@ export async function getFilteredJobsForUser(
   busySchedule: BusyScheduleMap;
   syncedAt: string;
 }> {
+  // shortcut: SQL bounding-box + in-memory Haversine/dedupe up to ~5k active jobs, move to PostGIS geography index above 10k active listings
   const db = getDb();
+  const now = new Date();
+  const nowMs = now.getTime();
   const hasValidUserId = uuidSchema.safeParse(userId).success;
   const shouldQueryProfile = !filter?.anchorPointPromise && hasValidUserId;
   const safeAnchorPointPromise = filter?.anchorPointPromise
     ? filter.anchorPointPromise.catch(() => null)
     : Promise.resolve(null);
 
-  const [
-    profileRows,
-    resolvedAnchorPoint,
-    busySchedule,
-    allCompanies,
-    listingRows,
-    shiftRows,
-    historyRows,
-  ] = await Promise.all([
+  const conditions: SQL[] = [gt(jobListings.expiresAt, now)];
+  if (filter?.minTrust !== undefined && filter.minTrust > 0) {
+    conditions.push(gt(companies.reviewCount, 0), gte(companies.trustScore, filter.minTrust));
+  }
+  if (filter?.origin && filter?.radiusKm !== undefined && filter.radiusKm > 0) {
+    const box = computeGeoBoundingBox(filter.origin.lat, filter.origin.lng, filter.radiusKm);
+    conditions.push(
+      gte(companies.lat, box.minLat),
+      lte(companies.lat, box.maxLat),
+      gte(companies.lng, box.minLng),
+      lte(companies.lng, box.maxLng)
+    );
+  }
+
+  const [profileRows, resolvedAnchorPoint, busySchedule, joinedRows] = await Promise.all([
     shouldQueryProfile
       ? withDbRetry(() =>
           db
@@ -196,49 +263,59 @@ export async function getFilteredJobsForUser(
       : Promise.resolve([]),
     safeAnchorPointPromise,
     getBusyScheduleByUserId(userId),
-    loadCompaniesWithPhotos(db),
-    withDbRetry(() => db.select().from(jobListings)),
-    withDbRetry(() => db.select().from(jobShifts)),
-    withDbRetry(() => db.select().from(jobEditHistory)),
+    withDbRetry(() =>
+      db
+        .select({
+          job: {
+            id: jobListings.id,
+            dedupeKey: jobListings.dedupeKey,
+            companyId: jobListings.companyId,
+            title: jobListings.title,
+            hourlyWageVnd: jobListings.hourlyWageVnd,
+            payCycle: jobListings.payCycle,
+            sourceName: jobListings.sourceName,
+            status: jobListings.status,
+            postedAt: jobListings.postedAt,
+            updatedAt: jobListings.updatedAt,
+            expiresAt: jobListings.expiresAt,
+          },
+          company: {
+            id: companies.id,
+            name: companies.name,
+            category: companies.category,
+            address: companies.address,
+            district: companies.district,
+            lat: companies.lat,
+            lng: companies.lng,
+            trustScore: companies.trustScore,
+            reviewCount: companies.reviewCount,
+            mapVerified: companies.mapVerified,
+            businessLicenseCode: companies.businessLicenseCode,
+            businessLicenseVerified: companies.businessLicenseVerified,
+            warningFlag: companies.warningFlag,
+          },
+        })
+        .from(jobListings)
+        .innerJoin(companies, eq(jobListings.companyId, companies.id))
+        .where(and(...conditions))
+    ),
   ]);
 
-  const listingIdSet = new Set(listingRows.map((row) => row.id));
+  const companyById = new Map<string, CompanySummary>();
+  const rawSummaries: RawJobSummary[] = [];
 
-  const shiftsByJobId = new Map<string, JobShiftRow[]>();
-  for (const shift of shiftRows) {
-    if (!listingIdSet.has(shift.jobId)) {
-      continue;
+  for (const entry of joinedRows as Array<{ job: SlimJobListingRow; company: CompanySummaryRow }>) {
+    if (!companyById.has(entry.company.id)) {
+      companyById.set(entry.company.id, mapCompanySummaryRow(entry.company));
     }
-    const existing = shiftsByJobId.get(shift.jobId);
-    if (existing) {
-      existing.push(shift);
-    } else {
-      shiftsByJobId.set(shift.jobId, [shift]);
-    }
+    rawSummaries.push(mapRawJobSummary(entry.job));
   }
-
-  const historyByJobId = new Map<string, JobEditHistoryRow[]>();
-  for (const entry of historyRows) {
-    if (!listingIdSet.has(entry.jobId)) {
-      continue;
-    }
-    const existing = historyByJobId.get(entry.jobId);
-    if (existing) {
-      existing.push(entry);
-    } else {
-      historyByJobId.set(entry.jobId, [entry]);
-    }
-  }
-
-  const rawJobs: RawJobListing[] = listingRows.map((row) =>
-    mapRawJobListing(row, shiftsByJobId.get(row.id) ?? [], historyByJobId.get(row.id) ?? [])
-  );
 
   const {
     jobs: canonicalJobs,
     expiredHiddenCount,
     mergedDuplicatesCount,
-  } = deduplicateAndFilterJobs(rawJobs);
+  } = deduplicateAndFilterJobs(rawSummaries, nowMs);
 
   const anchorPoint = filter?.anchorPointPromise
     ? resolvedAnchorPoint
@@ -246,8 +323,11 @@ export async function getFilteredJobsForUser(
   const distanceOrigin =
     filter?.origin ?? (anchorPoint ? { lat: anchorPoint.lat, lng: anchorPoint.lng } : null);
 
-  const companyById = new Map(allCompanies.map((company) => [company.id, company]));
-  const items: MapJobItem[] = [];
+  const candidates: Array<{
+    job: MapJobSummary;
+    company: CompanySummary;
+    distanceKm: number | null;
+  }> = [];
 
   for (const job of canonicalJobs) {
     const company = companyById.get(job.companyId);
@@ -280,26 +360,61 @@ export async function getFilteredJobsForUser(
     if (filter?.status && job.status !== filter.status) {
       continue;
     }
-    if (
-      filter?.periods &&
-      filter.periods.length > 0 &&
-      !job.shifts.some((shift) => filter.periods!.includes(shift.period))
-    ) {
-      continue;
-    }
     if (filter?.search && !matchesSearchQuery(job, company, filter.search)) {
       continue;
     }
 
-    const scheduleMatch = computeJobScheduleMatch(job.shifts, busySchedule);
+    candidates.push({ job, company, distanceKm });
+  }
+
+  const shiftRows =
+    candidates.length > 0
+      ? await withDbRetry(() =>
+          db
+            .select()
+            .from(jobShifts)
+            .where(
+              inArray(
+                jobShifts.jobId,
+                candidates.map((c) => c.job.id)
+              )
+            )
+        )
+      : [];
+
+  const shiftsByJobId = new Map<string, JobShiftRow[]>();
+  for (const shift of shiftRows) {
+    const existing = shiftsByJobId.get(shift.jobId);
+    if (existing) {
+      existing.push(shift);
+    } else {
+      shiftsByJobId.set(shift.jobId, [shift]);
+    }
+  }
+
+  const items: MapJobItem[] = [];
+
+  for (const candidate of candidates) {
+    const shifts = mapShiftRows(shiftsByJobId.get(candidate.job.id) ?? []);
+    const hydratedJob: MapJobSummary = { ...candidate.job, shifts };
+
+    if (
+      filter?.periods &&
+      filter.periods.length > 0 &&
+      !shifts.some((shift) => filter.periods!.includes(shift.period))
+    ) {
+      continue;
+    }
+
+    const scheduleMatch = computeJobScheduleMatch(shifts, busySchedule);
     if (filter?.onlyMatchingSchedule && !scheduleMatch.isMatch) {
       continue;
     }
 
     items.push({
-      job,
-      company,
-      distanceKm,
+      job: hydratedJob,
+      company: candidate.company,
+      distanceKm: candidate.distanceKm,
       matchPercent: scheduleMatch.matchPercent,
     });
   }
@@ -319,7 +434,7 @@ export async function getFilteredJobsForUser(
       mergedDuplicatesCount,
     },
     busySchedule,
-    syncedAt: new Date().toISOString(),
+    syncedAt: now.toISOString(),
   };
 }
 
@@ -332,43 +447,59 @@ export async function getJobDetailById(
   }
 
   const db = getDb();
-  const [targetRow] = await withDbRetry(() =>
-    db.select().from(jobListings).where(eq(jobListings.id, jobId)).limit(1)
-  );
+  const [
+    targetRows,
+    shiftRows,
+    historyRows,
+    busySchedule,
+    existingApplication,
+    allCompanies,
+    anchorZonesList,
+  ] = await Promise.all([
+    withDbRetry(() => db.select().from(jobListings).where(eq(jobListings.id, jobId)).limit(1)),
+    withDbRetry(() => db.select().from(jobShifts).where(eq(jobShifts.jobId, jobId))),
+    withDbRetry(() => db.select().from(jobEditHistory).where(eq(jobEditHistory.jobId, jobId))),
+    getBusyScheduleByUserId(userId),
+    getExistingApplicationForJob(userId, jobId),
+    getCachedCompanyDirectory(),
+    getAnchorZones(),
+  ]);
 
+  const targetRow = targetRows[0];
   if (!targetRow) {
     return null;
   }
 
-  const [
-    siblingRows,
-    shiftRows,
-    historyRows,
-    allCompanies,
-    busySchedule,
-    companyPosts,
-    existingApplication,
-    anchorZonesList,
-  ] = await Promise.all([
+  const [companyRows, photoRows, siblingRows, companyPosts] = await Promise.all([
     withDbRetry(() =>
-      db.select().from(jobListings).where(eq(jobListings.dedupeKey, targetRow.dedupeKey))
+      db.select().from(companies).where(eq(companies.id, targetRow.companyId)).limit(1)
     ),
-    withDbRetry(() => db.select().from(jobShifts).where(eq(jobShifts.jobId, targetRow.id))),
     withDbRetry(() =>
-      db.select().from(jobEditHistory).where(eq(jobEditHistory.jobId, targetRow.id))
+      db
+        .select()
+        .from(companyPhotos)
+        .where(eq(companyPhotos.companyId, targetRow.companyId))
+        .orderBy(asc(companyPhotos.sortOrder))
     ),
-    loadCompaniesWithPhotos(db),
-    getBusyScheduleByUserId(userId),
+    withDbRetry(() =>
+      db
+        .select({
+          id: jobListings.id,
+          sourceName: jobListings.sourceName,
+          expiresAt: jobListings.expiresAt,
+        })
+        .from(jobListings)
+        .where(eq(jobListings.dedupeKey, targetRow.dedupeKey))
+    ),
     getCommunityPostsByCompanyId(userId, targetRow.companyId),
-    getExistingApplicationForJob(userId, targetRow.id),
-    getAnchorZones(),
   ]);
 
-  const company = allCompanies.find((item) => item.id === targetRow.companyId);
-  if (!company) {
+  const companyRow = companyRows[0];
+  if (!companyRow) {
     return null;
   }
 
+  const company = mapCompanyRow(companyRow, photoRows);
   const job = buildCanonicalJobDetail(targetRow, siblingRows, shiftRows, historyRows);
   const scheduleMatch = computeJobScheduleMatch(job.shifts, busySchedule);
 
@@ -393,30 +524,22 @@ export async function getJobApplyDataById(
   }
 
   const db = getDb();
-  const [targetRow] = await withDbRetry(() =>
-    db.select().from(jobListings).where(eq(jobListings.id, jobId)).limit(1)
+  const [targetRows, shiftRows, historyRows, busySchedule, existingApplication] = await Promise.all(
+    [
+      withDbRetry(() => db.select().from(jobListings).where(eq(jobListings.id, jobId)).limit(1)),
+      withDbRetry(() => db.select().from(jobShifts).where(eq(jobShifts.jobId, jobId))),
+      withDbRetry(() => db.select().from(jobEditHistory).where(eq(jobEditHistory.jobId, jobId))),
+      getBusyScheduleByUserId(userId),
+      getExistingApplicationForJob(userId, jobId),
+    ]
   );
 
+  const targetRow = targetRows[0];
   if (!targetRow) {
     return null;
   }
 
-  const [
-    siblingRows,
-    shiftRows,
-    historyRows,
-    companyRows,
-    photoRows,
-    busySchedule,
-    existingApplication,
-  ] = await Promise.all([
-    withDbRetry(() =>
-      db.select().from(jobListings).where(eq(jobListings.dedupeKey, targetRow.dedupeKey))
-    ),
-    withDbRetry(() => db.select().from(jobShifts).where(eq(jobShifts.jobId, targetRow.id))),
-    withDbRetry(() =>
-      db.select().from(jobEditHistory).where(eq(jobEditHistory.jobId, targetRow.id))
-    ),
+  const [companyRows, photoRows, siblingRows] = await Promise.all([
     withDbRetry(() =>
       db.select().from(companies).where(eq(companies.id, targetRow.companyId)).limit(1)
     ),
@@ -427,8 +550,16 @@ export async function getJobApplyDataById(
         .where(eq(companyPhotos.companyId, targetRow.companyId))
         .orderBy(asc(companyPhotos.sortOrder))
     ),
-    getBusyScheduleByUserId(userId),
-    getExistingApplicationForJob(userId, targetRow.id),
+    withDbRetry(() =>
+      db
+        .select({
+          id: jobListings.id,
+          sourceName: jobListings.sourceName,
+          expiresAt: jobListings.expiresAt,
+        })
+        .from(jobListings)
+        .where(eq(jobListings.dedupeKey, targetRow.dedupeKey))
+    ),
   ]);
 
   const companyRow = companyRows[0];

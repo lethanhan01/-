@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useState, type ReactNode } from 'react';
+import { type MouseEvent, Suspense, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -35,6 +35,12 @@ import { useLocalStorage } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { REPUTATION_TOOLTIP } from '@/domain/jobLogic';
 import type { StudentProfile } from '@/domain/types';
+import {
+  dispatchProfileTabSync,
+  replaceUrlWithoutNavigation,
+  subscribeProfileTabSync,
+  subscribeUnreadCountSync,
+} from '@/lib/urlState';
 import { signOutAction } from '@/server/actions/auth';
 import classes from './AppLayout.module.css';
 import { ColorSchemeToggle } from './ColorSchemeToggle';
@@ -87,7 +93,13 @@ function resolveProfileTab(pathname: string, tabParam: string | null): string | 
   return tabParam || 'profile';
 }
 
-function ProfileMenuItemsStatic({ currentProfileTab }: { currentProfileTab: string | null }) {
+function ProfileMenuItemsStatic({
+  currentProfileTab,
+  onSelectProfileTab,
+}: {
+  currentProfileTab: string | null;
+  onSelectProfileTab?: (tab: string, href: string, event: MouseEvent<HTMLAnchorElement>) => void;
+}) {
   return (
     <>
       {PROFILE_MENU_ITEMS.map(({ tab, href, label, icon: ItemIcon }) => {
@@ -100,6 +112,9 @@ function ProfileMenuItemsStatic({ currentProfileTab }: { currentProfileTab: stri
             leftSection={<ItemIcon size={15} />}
             c={isActiveTab ? 'brand' : undefined}
             fw={isActiveTab ? 600 : undefined}
+            onClick={(event) => {
+              onSelectProfileTab?.(tab, href, event);
+            }}
           >
             {label}
           </Menu.Item>
@@ -111,8 +126,41 @@ function ProfileMenuItemsStatic({ currentProfileTab }: { currentProfileTab: stri
 
 function ProfileMenuItems({ pathname }: { pathname: string }) {
   const searchParams = useSearchParams();
-  const currentProfileTab = resolveProfileTab(pathname, searchParams?.get('tab') ?? null);
-  return <ProfileMenuItemsStatic currentProfileTab={currentProfileTab} />;
+  const isOnProfile = pathname.startsWith('/profile');
+  const queryTab = resolveProfileTab(pathname, searchParams?.get('tab') ?? null);
+  const [syncedTab, setSyncedTab] = useState<string | null>(null);
+
+  useEffect(() => {
+    return subscribeProfileTabSync((tab) => {
+      setSyncedTab(tab);
+    });
+  }, []);
+
+  const currentProfileTab = isOnProfile ? (syncedTab ?? queryTab) : null;
+
+  const handleSelectProfileTab = (
+    tab: string,
+    href: string,
+    event: MouseEvent<HTMLAnchorElement>
+  ) => {
+    if (!isOnProfile || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    if (event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    setSyncedTab(tab);
+    replaceUrlWithoutNavigation(href);
+    dispatchProfileTabSync(tab);
+  };
+
+  return (
+    <ProfileMenuItemsStatic
+      currentProfileTab={currentProfileTab}
+      onSelectProfileTab={handleSelectProfileTab}
+    />
+  );
 }
 
 export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<AppLayoutProps>) {
@@ -123,6 +171,17 @@ export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<A
     defaultValue: false,
   });
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [prevPropUnread, setPrevPropUnread] = useState(unreadMessagesCount);
+  const [liveUnreadCount, setLiveUnreadCount] = useState(unreadMessagesCount);
+
+  if (unreadMessagesCount !== prevPropUnread) {
+    setPrevPropUnread(unreadMessagesCount);
+    setLiveUnreadCount(unreadMessagesCount);
+  }
+
+  useEffect(() => {
+    return subscribeUnreadCountSync(setLiveUnreadCount);
+  }, []);
 
   const displayName = profile.fullName;
   const displayUniversity = profile.university;
@@ -159,7 +218,7 @@ export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<A
     ? 'Mở rộng thanh điều hướng'
     : 'Thu gọn thanh điều hướng';
 
-  const unreadBadgeLabel = unreadMessagesCount > 99 ? '99+' : String(unreadMessagesCount);
+  const unreadBadgeLabel = liveUnreadCount > 99 ? '99+' : String(liveUnreadCount);
 
   return (
     <AppShell
@@ -266,7 +325,7 @@ export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<A
               const Icon = item.icon;
               const active = isRouteActive(pathname, item.href);
               const showUnread =
-                !sidebarCollapsed && item.href === '/messages' && unreadMessagesCount > 0;
+                !sidebarCollapsed && item.href === '/messages' && liveUnreadCount > 0;
               return (
                 <Tooltip
                   key={item.href}
@@ -344,7 +403,7 @@ export function AppLayout({ profile, unreadMessagesCount, children }: Readonly<A
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = isRouteActive(pathname, item.href);
-            const showMobileUnread = item.href === '/messages' && unreadMessagesCount > 0;
+            const showMobileUnread = item.href === '/messages' && liveUnreadCount > 0;
             return (
               <UnstyledButton
                 key={item.href}

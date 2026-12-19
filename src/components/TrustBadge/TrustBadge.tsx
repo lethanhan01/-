@@ -1,9 +1,9 @@
 import { IconAlertTriangle, IconCertificate, IconStarFilled } from '@tabler/icons-react';
 import { Badge, Group, Tooltip } from '@mantine/core';
-import type { Company } from '@/domain/types';
+import type { CompanySummary } from '@/domain/types';
 
 export interface TrustBadgeProps {
-  company: Company;
+  company: CompanySummary;
   compact?: boolean;
 }
 

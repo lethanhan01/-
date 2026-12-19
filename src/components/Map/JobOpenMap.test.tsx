@@ -849,4 +849,53 @@ describe('JobOpenMap', () => {
     unmount();
     expect(mockState.eventHandlers.styleimagemissing ?? []).toHaveLength(0);
   });
+
+  it('diffs job markers by job.id on items update, reusing existing DOM button elements without removing unchanged markers', () => {
+    const items = buildSampleItems();
+    const { rerender } = render(
+      <JobOpenMap
+        center={{
+          label: 'ĐH Bách khoa Hà Nội',
+          lat: 21.0056,
+          lng: 105.8431,
+        }}
+        radiusKm={5}
+        items={items}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+      />
+    );
+
+    const initialJobMarkers = mockState.markers.filter((m) => m.element?.dataset.jobId);
+    expect(initialJobMarkers).toHaveLength(2);
+    const firstJobMarkerRecord = initialJobMarkers.find(
+      (m) => m.element?.dataset.jobId === items[0].job.id
+    );
+    const secondJobMarkerRecord = initialJobMarkers.find(
+      (m) => m.element?.dataset.jobId === items[1].job.id
+    );
+    expect(firstJobMarkerRecord?.removed).toBe(false);
+    expect(secondJobMarkerRecord?.removed).toBe(false);
+
+    // Rerender keeping items[0] and removing items[1]
+    rerender(
+      <JobOpenMap
+        center={{
+          label: 'ĐH Bách khoa Hà Nội',
+          lat: 21.0056,
+          lng: 105.8431,
+        }}
+        radiusKm={5}
+        items={[items[0]]}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+      />
+    );
+
+    // items[0] marker was reused in place (not removed), while items[1] was removed
+    expect(firstJobMarkerRecord?.removed).toBe(false);
+    expect(secondJobMarkerRecord?.removed).toBe(true);
+    const totalCreatedJobMarkers = mockState.markers.filter((m) => m.element?.dataset.jobId);
+    expect(totalCreatedJobMarkers).toHaveLength(2);
+  });
 });

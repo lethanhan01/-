@@ -1,5 +1,5 @@
 import { render, screen, userEvent, waitFor, within } from '@test-utils';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Notifications, notifications } from '@mantine/notifications';
 import type { CommunityPost, Company, StudentAnchorZone, StudentProfile } from '@/domain/types';
 
@@ -179,6 +179,10 @@ describe('CommunityFeedView (MH-04)', () => {
     notifications.clean();
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('renders review, question, and warning posts and filters by questions, warnings, and search', async () => {
     const user = userEvent.setup();
 
@@ -302,6 +306,7 @@ describe('CommunityFeedView (MH-04)', () => {
       });
     });
     expect(await screen.findByText('Ký túc xá đóng cửa 23h nên kịp nhé!')).toBeInTheDocument();
+    expect(mockRouter.refresh).not.toHaveBeenCalled();
 
     // Only non-self posts have Nhắn tin button (2 out of 3 posts)
     const messageButtons = screen.getAllByRole('button', { name: /^Nhắn tin$/i });
@@ -318,4 +323,78 @@ describe('CommunityFeedView (MH-04)', () => {
     });
     expect(mockRouter.push).toHaveBeenCalledWith(`/messages?threadId=${THREAD_NEW_ID}`);
   }, 15000);
+
+  it('loads more posts via GET /api/community when initialHasMore is true and refetches on sort change', async () => {
+    const user = userEvent.setup();
+    const extraPost: CommunityPost = {
+      ...SAMPLE_POSTS[0],
+      id: '55555555-5555-4555-8555-555555555599',
+      title: 'Bài viết trang 2 từ server',
+      createdAt: '2026-04-01T08:00:00.000Z',
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            posts: [extraPost, SAMPLE_POSTS[0]],
+            hasMore: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            posts: [SAMPLE_POSTS[1]],
+            hasMore: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <>
+        <Notifications />
+        <CommunityFeedView
+          profile={SAMPLE_PROFILE}
+          initialPosts={SAMPLE_POSTS}
+          initialHasMore
+          companies={SAMPLE_COMPANIES}
+          anchorZones={SAMPLE_ANCHOR_ZONES}
+          jobIdByCompanyId={{ [COMPANY_1_ID]: JOB_1_ID }}
+        />
+      </>
+    );
+
+    const loadMoreBtn = screen.getByRole('button', { name: /Tải thêm bài viết/i });
+    await user.click(loadMoreBtn);
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/api/community?'),
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      );
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('offset=3');
+    expect(await screen.findByText('Bài viết trang 2 từ server')).toBeInTheDocument();
+    // Deduplicated: SAMPLE_POSTS[0] still renders only once
+    expect(screen.getAllByText('Review 3 tháng pha chế tại Highlands Tạ Quang Bửu')).toHaveLength(
+      1
+    );
+    expect(screen.queryByRole('button', { name: /Tải thêm bài viết/i })).not.toBeInTheDocument();
+
+    // Changing sort when dataset was paginated fetches from server at offset=0
+    const filterSelect = screen.getByRole('combobox', { name: /Lọc và sắp xếp/i });
+    await user.click(filterSelect);
+    await user.click(screen.getByRole('option', { name: /Hỏi đáp/i }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain('sort=questions');
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain('offset=0');
+  });
 });

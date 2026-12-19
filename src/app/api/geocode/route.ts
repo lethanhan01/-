@@ -44,13 +44,16 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    const headers = {
+      'Cache-Control': 'private, max-age=300, stale-while-revalidate=600',
+    };
     if (parsed.data.q !== undefined) {
       const results = await searchNominatim(parsed.data.q, request.signal);
-      return NextResponse.json({ results }, { status: 200 });
+      return NextResponse.json({ results }, { status: 200, headers });
     }
 
     const result = await reverseNominatim(parsed.data.lat!, parsed.data.lng!, request.signal);
-    return NextResponse.json({ result }, { status: 200 });
+    return NextResponse.json({ result }, { status: 200, headers });
   } catch (error) {
     if (error instanceof GeocodeUpstreamError) {
       return NextResponse.json({ error: error.message }, { status: error.status });

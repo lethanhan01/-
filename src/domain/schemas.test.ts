@@ -4,6 +4,7 @@ import {
   addCommentSchema,
   anchorPointSchema,
   busyScheduleSchema,
+  communityFeedQuerySchema,
   createQaOrWarningPostSchema,
   createReviewPostSchema,
   geocodeQuerySchema,
@@ -25,6 +26,26 @@ const VALID_UUID_2 = '6ba7b810-9dad-11d1-80b4-00c04fd430c8';
 const VALID_UUID_3 = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
 
 describe('domain schemas', () => {
+  describe('communityFeedQuerySchema', () => {
+    it('applies defaults offset=0 and limit=20 and accepts all 5 sort modes', () => {
+      const parsed = communityFeedQuerySchema.parse({});
+      expect(parsed.offset).toBe(0);
+      expect(parsed.limit).toBe(20);
+      for (const sort of ['newest', 'rating-desc', 'rating-asc', 'questions', 'warnings']) {
+        expect(communityFeedQuerySchema.safeParse({ sort }).success).toBe(true);
+      }
+    });
+
+    it('coerces numeric query strings and rejects invalid companyId, sort, negative offset, or limit > 50', () => {
+      const parsed = communityFeedQuerySchema.parse({ offset: '40', limit: '20', q: ' ca tối ' });
+      expect(parsed).toMatchObject({ offset: 40, limit: 20, q: 'ca tối' });
+      expect(communityFeedQuerySchema.safeParse({ companyId: 'bad' }).success).toBe(false);
+      expect(communityFeedQuerySchema.safeParse({ sort: 'oldest' }).success).toBe(false);
+      expect(communityFeedQuerySchema.safeParse({ offset: '-1' }).success).toBe(false);
+      expect(communityFeedQuerySchema.safeParse({ limit: '51' }).success).toBe(false);
+    });
+  });
+
   describe('uuidSchema', () => {
     it('accepts valid UUID v4 strings', () => {
       expect(uuidSchema.safeParse(VALID_UUID_1).success).toBe(true);

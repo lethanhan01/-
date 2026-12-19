@@ -15,14 +15,14 @@ These rules are mandatory for every UI, Server Component, Server Action, and dat
 ## 2. Architecture & Backend Guardrails (Next.js 16 + Drizzle + Supabase)
 
 1. **Strict Server/Client Boundary**:
-   - Every server module under `src/server/db/`, `src/server/dal/`, and `src/server/supabase/` MUST import `'server-only'` (except standalone CLI scripts like `src/server/db/seed.ts` and `src/server/db/cliClient.ts`).
+   - Every server module under `src/server/db/`, `src/server/dal/`, `src/server/cache/`, and `src/server/supabase/` MUST import `'server-only'` (except standalone CLI scripts like `src/server/db/seed.ts` and `src/server/db/cliClient.ts`).
    - Keep pages under `src/app/` as Server Components that authorize via `src/server/dal/auth.ts` (`requireAuth`, `requireOnboardedUser`, `getCurrentProfile`) and pass serialized props to Client Views under `src/features/`.
 2. **Defense-in-Depth Auth & RLS**:
    - `src/proxy.ts` refreshes Supabase SSR session cookies and redirects unauthenticated navigation, but NEVER acts as the sole authorization boundary.
    - Every Server Action (`src/server/actions/*`), Route Handler (`src/app/api/*`), and DAL function (`src/server/dal/*`) MUST enforce authentication/ownership and validate inputs with Zod.
    - All 16 `public.*` tables have Row Level Security (RLS) enabled with zero PostgREST policies (`drizzle/0001_enable_rls.sql`), blocking direct browser PostgREST access while server-side Drizzle accesses PostgreSQL through the DAL.
 3. **Dual PostgreSQL Connections**:
-   - Runtime (`src/server/db/index.ts`): uses `DATABASE_URL` (Supabase Transaction Pooler, port `6543`) via `pg` (`node-postgres` `pg.Pool`, `max: 10`, unnamed parameterized queries compatible with Supavisor Transaction Pooler).
+   - Runtime (`src/server/db/index.ts`): uses `DATABASE_URL` (Supabase Transaction Pooler, port `6543`) via `pg` (`node-postgres` `pg.Pool`, `max: 3` on Vercel Serverless / `max: 10` locally, overrideable via `DB_POOL_MAX`, unnamed parameterized queries compatible with Supavisor Transaction Pooler).
    - CLI migrations & seed (`drizzle.config.ts`, `src/server/db/cliClient.ts`): uses `DIRECT_URL` (Direct Connection / Session Pooler, port `5432`) via `pg.Pool` (`max: 1`).
 4. **Offline Build Resilience**:
    - `yarn build` (`next build`) MUST succeed cleanly without `.env.local`. Never require live DB or Supabase connections at module-load time.
@@ -70,7 +70,7 @@ Never guess Mantine v9 or Next.js 16 APIs. Always check:
 ## 5. Testing & Verification
 
 - Import `{ render, screen, userEvent }` from `@test-utils` (`test-utils/render.tsx`), never `render` directly from `@testing-library/react`.
-- Keep `@mantine/core/styles.css` imported first in `src/app/layout.tsx`, followed by extension stylesheets (`@mantine/dropzone/styles.css`, `@mantine/notifications/styles.css`, `@openmapvn/openmapvn-gl/dist/maplibre-gl.css`), then `src/styles/global.css`.
+- Keep `@mantine/core/styles.css` imported first in `src/app/layout.tsx`, followed by `@mantine/notifications/styles.css`, then `src/styles/global.css`. Import route-scoped stylesheets (`@mantine/dropzone/styles.css`, `@openmapvn/openmapvn-gl/dist/maplibre-gl.css`) inside the client modules that render those widgets so non-map/non-dropzone routes do not download unused CSS.
 - Always include `<ColorSchemeScript defaultColorScheme="auto" />` and `{...mantineHtmlProps}` in `src/app/layout.tsx`, and keep `optimizePackageImports` configured in `next.config.ts`.
 - After changes, run at repo root:
   - `yarn typecheck` (`tsc --noEmit`)

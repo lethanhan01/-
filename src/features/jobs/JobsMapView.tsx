@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   IconAlertTriangle,
@@ -32,10 +33,14 @@ import {
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
-import { AnchorPointModal } from '@/components/Map/AnchorPointModal';
 import { JobOpenMapDynamic } from '@/components/Map/JobOpenMapDynamic';
 import { TrustBadge } from '@/components/TrustBadge/TrustBadge';
-import { formatVnd, isWithinHanoiBounds, JOB_STATUS_META } from '@/domain/jobLogic';
+import {
+  formatVnd,
+  haversineDistanceKm,
+  isWithinHanoiBounds,
+  JOB_STATUS_META,
+} from '@/domain/jobLogic';
 import type { DedupeStats, MapJobItem, ShiftPeriod, StudentAnchorPoint } from '@/domain/types';
 import { formatTimeVi } from '@/lib/format';
 import { updateProfileAction } from '@/server/actions/profile';
@@ -92,7 +97,15 @@ function buildJobsApiUrl(filters: JobsFilterState): string {
   return query ? `/api/jobs?${query}` : '/api/jobs';
 }
 
-function JobListCard({
+const AnchorPointModal = dynamic(
+  () => import('@/components/Map/AnchorPointModal').then((m) => m.AnchorPointModal),
+  { ssr: false }
+);
+
+const FILTER_DEBOUNCE_MS = 180;
+const GPS_PROXIMITY_DEDUP_KM = 0.1;
+
+const JobListCard = memo(function JobListCard({
   item,
   isSelected,
   onSelect,
@@ -170,7 +183,7 @@ function JobListCard({
       </Stack>
     </Card>
   );
-}
+});
 
 export function JobsMapView({
   initialItems,
@@ -192,8 +205,14 @@ export function JobsMapView({
   const [isFetching, setIsFetching] = useState(false);
   const [savingAnchor, setSavingAnchor] = useState(false);
   const [filtersOpened, { toggle: toggleFilters }] = useDisclosure(false);
-  const [anchorModalOpened, { open: openAnchorModal, close: closeAnchorModal }] =
+  const [anchorModalOpened, { open: openAnchorModalRaw, close: closeAnchorModal }] =
     useDisclosure(false);
+  const [hasOpenedAnchorModal, setHasOpenedAnchorModal] = useState(false);
+
+  const openAnchorModal = useCallback(() => {
+    setHasOpenedAnchorModal(true);
+    openAnchorModalRaw();
+  }, [openAnchorModalRaw]);
 
   const handleLocationError = useCallback((error: ClientLocationError) => {
     notifications.show({
@@ -235,10 +254,17 @@ export function JobsMapView({
     []
   );
   const lastFetchedUrlRef = useRef<string>(initialUrl);
+  const lastOriginKeyRef = useRef<string>('');
   const abortControllerRef = useRef<AbortController | null>(null);
+  const filterDebounceRef = useRef<number | null>(null);
+  const hasUserChangedFilterRef = useRef(false);
 
   const fetchFilteredJobs = useCallback(
     async (filters: JobsFilterState, options?: { notifyOnSuccess?: boolean }) => {
+      if (filterDebounceRef.current !== null) {
+        window.clearTimeout(filterDebounceRef.current);
+        filterDebounceRef.current = null;
+      }
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -306,12 +332,70 @@ export function JobsMapView({
       origin: activeOrigin,
     };
     const nextUrl = buildJobsApiUrl(nextFilters);
+    const nextOriginKey = activeOrigin ? `${activeOrigin.lat},${activeOrigin.lng}` : '';
+    const originChanged = nextOriginKey !== lastOriginKeyRef.current;
+    lastOriginKeyRef.current = nextOriginKey;
+
     if (nextUrl === lastFetchedUrlRef.current) {
       return;
     }
+
+    const isDefaultFilters =
+      minWage === '0' && minTrust === '0' && !onlyMatchingSchedule && selectedPeriods.length === 0;
+
+    // Skip redundant post-SSR /api/jobs refetch when initial GPS is within 100m of SSR anchorPoint
+    if (
+      !hasUserChangedFilterRef.current &&
+      isDefaultFilters &&
+      radiusKm === '10' &&
+      activeOrigin &&
+      initialAnchorPoint &&
+      haversineDistanceKm(
+        activeOrigin.lat,
+        activeOrigin.lng,
+        initialAnchorPoint.lat,
+        initialAnchorPoint.lng
+      ) < GPS_PROXIMITY_DEDUP_KM
+    ) {
+      lastFetchedUrlRef.current = nextUrl;
+      setItems((prev) =>
+        prev
+          .map((entry) => ({
+            ...entry,
+            distanceKm: haversineDistanceKm(
+              activeOrigin.lat,
+              activeOrigin.lng,
+              entry.company.lat,
+              entry.company.lng
+            ),
+          }))
+          .sort((a, b) =>
+            b.matchPercent !== a.matchPercent
+              ? b.matchPercent - a.matchPercent
+              : (a.distanceKm ?? Number.POSITIVE_INFINITY) -
+                (b.distanceKm ?? Number.POSITIVE_INFINITY)
+          )
+      );
+      return;
+    }
+
+    hasUserChangedFilterRef.current = true;
     lastFetchedUrlRef.current = nextUrl;
 
-    void fetchFilteredJobs(nextFilters);
+    if (filterDebounceRef.current !== null) {
+      window.clearTimeout(filterDebounceRef.current);
+      filterDebounceRef.current = null;
+    }
+
+    if (originChanged) {
+      void fetchFilteredJobs(nextFilters);
+      return;
+    }
+
+    filterDebounceRef.current = window.setTimeout(() => {
+      filterDebounceRef.current = null;
+      void fetchFilteredJobs(nextFilters);
+    }, FILTER_DEBOUNCE_MS);
   }, [
     fetchFilteredJobs,
     radiusKm,
@@ -320,10 +404,14 @@ export function JobsMapView({
     onlyMatchingSchedule,
     selectedPeriods,
     activeOrigin,
+    initialAnchorPoint,
   ]);
 
   useEffect(
     () => () => {
+      if (filterDebounceRef.current !== null) {
+        window.clearTimeout(filterDebounceRef.current);
+      }
       abortControllerRef.current?.abort();
     },
     []
@@ -355,6 +443,7 @@ export function JobsMapView({
         origin: null,
       };
       lastFetchedUrlRef.current = buildJobsApiUrl(nextFilters);
+      lastOriginKeyRef.current = '';
       if (locationSource === 'gps') {
         switchToAnchorPoint();
       }
@@ -548,7 +637,7 @@ export function JobsMapView({
               radiusKm={Number(radiusKm) > 0 ? Number(radiusKm) : null}
               items={items}
               selectedJobId={activeItem?.job.id ?? null}
-              onSelectJob={(jobId) => setSelectedJobId(jobId)}
+              onSelectJob={setSelectedJobId}
               gpsPosition={gpsPosition}
               locationSource={locationSource}
               isLocating={isLocating}
@@ -787,14 +876,16 @@ export function JobsMapView({
         </Stack>
       </Grid.Col>
 
-      <AnchorPointModal
-        opened={anchorModalOpened}
-        onClose={closeAnchorModal}
-        initialValue={anchorPoint}
-        saving={savingAnchor}
-        onSave={handleSaveAnchorPoint}
-        onClear={handleClearAnchorPoint}
-      />
+      {hasOpenedAnchorModal || anchorModalOpened ? (
+        <AnchorPointModal
+          opened={anchorModalOpened}
+          onClose={closeAnchorModal}
+          initialValue={anchorPoint}
+          saving={savingAnchor}
+          onSave={handleSaveAnchorPoint}
+          onClear={handleClearAnchorPoint}
+        />
+      ) : null}
     </Grid>
   );
 }

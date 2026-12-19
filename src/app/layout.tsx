@@ -1,7 +1,5 @@
 import '@mantine/core/styles.css';
-import '@mantine/dropzone/styles.css';
 import '@mantine/notifications/styles.css';
-import '@openmapvn/openmapvn-gl/dist/maplibre-gl.css';
 import '@/styles/global.css';
 
 import type { Metadata } from 'next';

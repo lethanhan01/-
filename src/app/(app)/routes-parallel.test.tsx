@@ -12,7 +12,7 @@ const {
   mockGetCommunityFeed,
   mockGetJobApplyDataById,
   mockGetJobDetailById,
-  mockGetBusyScheduleByUserId,
+  mockGetBusyBlocksByUserId,
   mockRedirect,
   mockNotFound,
 } = vi.hoisted(() => ({
@@ -25,7 +25,7 @@ const {
   mockGetCommunityFeed: vi.fn(),
   mockGetJobApplyDataById: vi.fn(),
   mockGetJobDetailById: vi.fn(),
-  mockGetBusyScheduleByUserId: vi.fn(),
+  mockGetBusyBlocksByUserId: vi.fn(),
   mockRedirect: vi.fn((path: string): never => {
     throw new Error(`NEXT_REDIRECT:${path}`);
   }),
@@ -62,7 +62,7 @@ vi.mock('@/server/dal/community', () => ({
 }));
 
 vi.mock('@/server/dal/profile', () => ({
-  getBusyScheduleByUserId: mockGetBusyScheduleByUserId,
+  getBusyBlocksByUserId: mockGetBusyBlocksByUserId,
   getUserActivityHistory: vi.fn(),
 }));
 
@@ -274,21 +274,13 @@ describe('1-RTT parallel route loading across (app) and /schedule/setup', () => 
     });
 
     mockGetOrCreateProfile.mockReturnValue(profilePromise);
-    mockGetBusyScheduleByUserId.mockResolvedValue({
-      mon: [],
-      tue: [],
-      wed: [],
-      thu: [],
-      fri: [],
-      sat: [],
-      sun: [],
-    });
+    mockGetBusyBlocksByUserId.mockResolvedValue([]);
 
     const pagePromise = ScheduleSetupPage();
     await Promise.resolve();
 
     expect(mockGetOrCreateProfile).toHaveBeenCalledWith(BASE_USER);
-    expect(mockGetBusyScheduleByUserId).toHaveBeenCalledWith(USER_ID);
+    expect(mockGetBusyBlocksByUserId).toHaveBeenCalledWith(USER_ID);
 
     resolveProfile({ ...BASE_PROFILE, scheduleSetupCompleted: true });
     await expect(pagePromise).rejects.toThrow('NEXT_REDIRECT:/');

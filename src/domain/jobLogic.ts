@@ -3,18 +3,19 @@ import {
   BusyScheduleMap,
   CanonicalJob,
   CommunityPost,
-  Company,
+  CompanySummary,
   CriteriaRatings,
   DedupeStats,
   JobShift,
   JobStatus,
   RawJobListing,
+  RawJobSummary,
   WEEKDAYS,
   Weekday,
 } from './types';
 
-export interface DeduplicateResult extends DedupeStats {
-  jobs: CanonicalJob[];
+export interface DeduplicateResult<T extends RawJobSummary = RawJobListing> extends DedupeStats {
+  jobs: Array<T & { mergedSources: string[]; duplicateCount: number }>;
 }
 
 export const JOB_STATUS_META: Record<JobStatus, { label: string; color: string }> = {
@@ -32,11 +33,19 @@ const WEEKDAY_LABEL_MAP = Object.fromEntries(WEEKDAYS.map((d) => [d.key, d.short
  */
 export function deduplicateAndFilterJobs(
   rawJobs: RawJobListing[],
+  nowMs?: number
+): DeduplicateResult<RawJobListing> & { jobs: CanonicalJob[] };
+export function deduplicateAndFilterJobs<T extends RawJobSummary>(
+  rawJobs: T[],
+  nowMs?: number
+): DeduplicateResult<T>;
+export function deduplicateAndFilterJobs<T extends RawJobSummary>(
+  rawJobs: T[],
   nowMs: number = Date.now()
-): DeduplicateResult {
+): DeduplicateResult<T> {
   let expiredHiddenCount = 0;
   let mergedDuplicatesCount = 0;
-  const groups = new Map<string, RawJobListing[]>();
+  const groups = new Map<string, T[]>();
 
   for (const job of rawJobs) {
     const expiresMs = Date.parse(job.expiresAt);
@@ -52,7 +61,7 @@ export function deduplicateAndFilterJobs(
     }
   }
 
-  const jobs: CanonicalJob[] = [];
+  const jobs: Array<T & { mergedSources: string[]; duplicateCount: number }> = [];
 
   for (const list of groups.values()) {
     list.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
@@ -96,15 +105,24 @@ export function computeJobScheduleMatch(
       const busyMinutes = busyMap[day] ?? [];
       const startMinute = shift.startHour * 60;
       const endMinute = shift.endHour * 60;
-      for (let minute = startMinute; minute < endMinute; minute += 1) {
-        if (busyMinutes.includes(minute)) {
-          const h = Math.floor(minute / 60);
-          const m = minute % 60;
-          conflicts.push(
-            `${WEEKDAY_LABEL_MAP[day]} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-          );
-          break;
+      let earliestConflict: number | null = null;
+      for (let i = 0; i < busyMinutes.length; i += 1) {
+        const minute = busyMinutes[i];
+        if (minute >= startMinute && minute < endMinute) {
+          if (earliestConflict === null || minute < earliestConflict) {
+            earliestConflict = minute;
+            if (earliestConflict === startMinute) {
+              break;
+            }
+          }
         }
+      }
+      if (earliestConflict !== null) {
+        const h = Math.floor(earliestConflict / 60);
+        const m = earliestConflict % 60;
+        conflicts.push(
+          `${WEEKDAY_LABEL_MAP[day]} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+        );
       }
     }
     return {
@@ -341,9 +359,29 @@ export function computeCompanyRatingStats(
   };
 }
 
-export function syncCompaniesWithPosts(companies: Company[], posts: CommunityPost[]): Company[] {
+export function syncCompaniesWithPosts<T extends CompanySummary>(
+  companies: T[],
+  posts: CommunityPost[]
+): T[] {
+  const postsByCompanyId = new Map<string, CommunityPost[]>();
+  for (const post of posts) {
+    if (!post.companyId || post.type !== 'review' || !post.criteriaRatings) {
+      continue;
+    }
+    const bucket = postsByCompanyId.get(post.companyId);
+    if (bucket) {
+      bucket.push(post);
+    } else {
+      postsByCompanyId.set(post.companyId, [post]);
+    }
+  }
+
   return companies.map((company) => {
-    const stats = computeCompanyRatingStats(company.id, posts);
+    const bucket = postsByCompanyId.get(company.id);
+    if (!bucket || bucket.length === 0) {
+      return company;
+    }
+    const stats = computeCompanyRatingStats(company.id, bucket);
     if (stats.reviewCount === 0) {
       return company;
     }

@@ -1,6 +1,6 @@
 import { type NextRequest, NextResponse } from 'next/server';
 import { uuidSchema } from '@/domain/schemas';
-import { requireAuth, requireOnboardedUser } from '@/server/dal/auth';
+import { requireAuth } from '@/server/dal/auth';
 import { ForbiddenError, NotFoundError, UnauthorizedError } from '@/server/dal/errors';
 import { getThreadMessagesForUser } from '@/server/dal/messages';
 
@@ -42,11 +42,11 @@ export async function GET(
   }
 
   try {
-    const [, messages] = await Promise.all([
-      requireOnboardedUser({ mode: 'throw', verification: 'claims' }),
-      getThreadMessagesForUser(userId, parsedThreadId.data, afterIso),
-    ]);
-    return NextResponse.json({ messages }, { status: 200 });
+    const messages = await getThreadMessagesForUser(userId, parsedThreadId.data, afterIso);
+    return NextResponse.json(
+      { messages },
+      { status: 200, headers: { 'Cache-Control': 'private, no-store' } }
+    );
   } catch (error) {
     if (error instanceof UnauthorizedError) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

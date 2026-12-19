@@ -17,7 +17,7 @@ vi.mock('@/server/dal/profile', () => ({
   getAnchorZones: mockGetAnchorZones,
 }));
 
-import { ForbiddenError, UnauthorizedError } from '@/server/dal/errors';
+import { UnauthorizedError } from '@/server/dal/errors';
 import { GET } from './route';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -37,24 +37,7 @@ describe('GET /api/anchor-zones', () => {
     expect(mockGetAnchorZones).not.toHaveBeenCalled();
   });
 
-  it('returns 403 when schedule setup is incomplete', async () => {
-    mockRequireOnboardedUser.mockRejectedValue(new ForbiddenError('SCHEDULE_SETUP_REQUIRED'));
-    mockGetAnchorZones.mockResolvedValue([]);
-
-    const response = await GET();
-    expect(response.status).toBe(403);
-    expect(mockRequireOnboardedUser).toHaveBeenCalledWith({
-      mode: 'throw',
-      verification: 'claims',
-    });
-  });
-
-  it('returns 200 with DB anchor zones or empty array when DB has none', async () => {
-    mockRequireOnboardedUser.mockResolvedValue({
-      user: { id: USER_ID },
-      profile: { id: USER_ID, scheduleSetupCompleted: true },
-    });
-
+  it('returns 200 with Cache-Control header and skips profile DB lookup via requireOnboardedUser', async () => {
     const dbZones = [
       { id: 'zone-bach-khoa-hn', label: 'Đại học Bách khoa Hà Nội', lat: 21.0056, lng: 105.8431 },
     ];
@@ -62,6 +45,10 @@ describe('GET /api/anchor-zones', () => {
 
     const populatedRes = await GET();
     expect(populatedRes.status).toBe(200);
+    expect(mockRequireOnboardedUser).not.toHaveBeenCalled();
+    expect(populatedRes.headers.get('Cache-Control')).toBe(
+      'private, max-age=3600, stale-while-revalidate=86400'
+    );
     await expect(populatedRes.json()).resolves.toEqual({ anchorZones: dbZones });
 
     mockGetAnchorZones.mockResolvedValueOnce([]);
@@ -71,10 +58,6 @@ describe('GET /api/anchor-zones', () => {
   });
 
   it('returns 500 when loading anchor zones fails', async () => {
-    mockRequireOnboardedUser.mockResolvedValue({
-      user: { id: USER_ID },
-      profile: { id: USER_ID, scheduleSetupCompleted: true },
-    });
     mockGetAnchorZones.mockRejectedValue(new Error('DB connection failed'));
 
     const response = await GET();

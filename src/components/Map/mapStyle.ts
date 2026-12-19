@@ -81,9 +81,20 @@ export function initOpenMapInstance({
     map.on('styleimagemissing', handleStyleImageMissing);
 
     let resizeObserver: ResizeObserver | null = null;
+    let resizeRafId: number | null = null;
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
-        map.resize();
+        if (typeof requestAnimationFrame !== 'function') {
+          map.resize();
+          return;
+        }
+        if (resizeRafId !== null) {
+          return;
+        }
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = null;
+          map.resize();
+        });
       });
       resizeObserver.observe(container);
     }
@@ -91,6 +102,10 @@ export function initOpenMapInstance({
     return {
       map,
       cleanup: () => {
+        if (resizeRafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(resizeRafId);
+          resizeRafId = null;
+        }
         resizeObserver?.disconnect();
         map.off('style.load', handleStyleLoad);
         map.off('error', handleMapError);

@@ -75,15 +75,38 @@ describe('server/db pg.Pool configuration', () => {
     ).toBe(false);
   });
 
-  it('returns distinct idle and exit pool options for production vs development', () => {
-    expect(getPgPoolOptions('production')).toEqual({
+  it('returns distinct idle, exit, and Vercel-aware max pool options for production vs development', () => {
+    expect(getPgPoolOptions('production', {} as unknown as NodeJS.ProcessEnv)).toEqual({
       max: 10,
       idleTimeoutMillis: 20_000,
       connectionTimeoutMillis: 10_000,
       query_timeout: 15_000,
       allowExitOnIdle: true,
     });
-    expect(getPgPoolOptions('development')).toEqual({
+    expect(getPgPoolOptions('production', { VERCEL: '1' } as unknown as NodeJS.ProcessEnv)).toEqual(
+      {
+        max: 3,
+        idleTimeoutMillis: 20_000,
+        connectionTimeoutMillis: 10_000,
+        query_timeout: 15_000,
+        allowExitOnIdle: true,
+      }
+    );
+    expect(
+      getPgPoolOptions('production', {
+        VERCEL: '1',
+        DB_POOL_MAX: '6',
+      } as unknown as NodeJS.ProcessEnv)
+    ).toEqual({
+      max: 6,
+      idleTimeoutMillis: 20_000,
+      connectionTimeoutMillis: 10_000,
+      query_timeout: 15_000,
+      allowExitOnIdle: true,
+    });
+    expect(
+      getPgPoolOptions('development', { DB_POOL_MAX: 'invalid' } as unknown as NodeJS.ProcessEnv)
+    ).toEqual({
       max: 10,
       idleTimeoutMillis: 60_000,
       connectionTimeoutMillis: 10_000,
