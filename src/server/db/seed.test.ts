@@ -115,6 +115,60 @@ describe('PostgreSQL Drizzle schema (16 tables)', () => {
     expect(sqlText).toContain('job_shifts_hour_range_check');
     expect(sqlText).toContain('community_posts_rating_range_check');
   });
+
+  it('defines configurable anchor columns and migration 0004 cleanly', () => {
+    const profileCfg = getTableConfig(schema.profiles);
+    expect(profileCfg.columns.map((c) => c.name)).toEqual(
+      expect.arrayContaining(['anchor_label', 'anchor_lat', 'anchor_lng'])
+    );
+    expect(profileCfg.columns.map((c) => c.name)).not.toContain('anchor_zone_id');
+    expect(profileCfg.checks.map((c) => c.name)).toContain(
+      'profiles_anchor_point_consistency_check'
+    );
+
+    const migration0004Path = path.resolve(
+      process.cwd(),
+      'drizzle',
+      '0004_configurable_anchor_point.sql'
+    );
+    expect(fs.existsSync(migration0004Path)).toBe(true);
+    const migration0004Sql = fs.readFileSync(migration0004Path, 'utf8');
+    expect(migration0004Sql).toContain('anchor_label');
+    expect(migration0004Sql).toContain('anchor_lat');
+    expect(migration0004Sql).toContain('anchor_lng');
+    expect(migration0004Sql).toContain('DROP COLUMN "anchor_zone_id"');
+    expect(migration0004Sql).toContain('profiles_anchor_point_consistency_check');
+  });
+
+  it('defines query optimization indexes in schema and migration 0005 cleanly', () => {
+    const companiesIdx = getTableConfig(schema.companies).indexes.map((i) => i.config.name);
+    const jobsIdx = getTableConfig(schema.jobListings).indexes.map((i) => i.config.name);
+    const postsIdx = getTableConfig(schema.communityPosts).indexes.map((i) => i.config.name);
+    const votesIdx = getTableConfig(schema.postHelpfulVotes).indexes.map((i) => i.config.name);
+
+    expect(companiesIdx).toContain('companies_lat_lng_idx');
+    expect(jobsIdx).toEqual(
+      expect.arrayContaining([
+        'job_listings_expires_updated_idx',
+        'job_listings_company_expires_updated_idx',
+      ])
+    );
+    expect(postsIdx).toContain('community_posts_created_at_idx');
+    expect(votesIdx).toContain('post_helpful_votes_user_post_idx');
+
+    const migration0005Path = path.resolve(
+      process.cwd(),
+      'drizzle',
+      '0005_optimize_query_indexes.sql'
+    );
+    expect(fs.existsSync(migration0005Path)).toBe(true);
+    const migration0005Sql = fs.readFileSync(migration0005Path, 'utf8');
+    expect(migration0005Sql).toContain('companies_lat_lng_idx');
+    expect(migration0005Sql).toContain('job_listings_expires_updated_idx');
+    expect(migration0005Sql).toContain('job_listings_company_expires_updated_idx');
+    expect(migration0005Sql).toContain('community_posts_created_at_idx');
+    expect(migration0005Sql).toContain('post_helpful_votes_user_post_idx');
+  });
 });
 
 describe('buildSeedRecords (deterministic fixtures & FK integrity)', () => {
@@ -188,7 +242,6 @@ describe('buildSeedRecords (deterministic fixtures & FK integrity)', () => {
   it('maintains strict foreign key integrity and CHECK constraints across all entities', () => {
     const seed = buildSeedRecords(FIXED_NOW_MS);
 
-    const anchorZoneIds = new Set(seed.anchorZones.map((z) => z.id));
     const profileIds = new Set(seed.profiles.map((p) => p.id));
     const companyIds = new Set(seed.companies.map((c) => c.id));
     const jobIds = new Set(seed.jobListings.map((j) => j.id));
@@ -197,7 +250,16 @@ describe('buildSeedRecords (deterministic fixtures & FK integrity)', () => {
     const threadById = new Map(seed.chatThreads.map((t) => [t.id, t]));
 
     for (const profile of seed.profiles) {
-      expect(anchorZoneIds.has(profile.anchorZoneId)).toBe(true);
+      const hasAnyAnchor =
+        profile.anchorLabel !== null || profile.anchorLat !== null || profile.anchorLng !== null;
+      if (hasAnyAnchor) {
+        expect(typeof profile.anchorLabel).toBe('string');
+        expect(profile.anchorLabel!.trim().length).toBeGreaterThan(0);
+        expect(profile.anchorLat).toBeGreaterThanOrEqual(-90);
+        expect(profile.anchorLat).toBeLessThanOrEqual(90);
+        expect(profile.anchorLng).toBeGreaterThanOrEqual(-180);
+        expect(profile.anchorLng).toBeLessThanOrEqual(180);
+      }
     }
 
     for (const block of seed.studentBusyBlocks) {

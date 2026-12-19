@@ -2,7 +2,6 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import {
   IconArrowLeft,
   IconBuildingStore,
@@ -42,10 +41,13 @@ import type {
   StudentProfile,
 } from '@/domain/types';
 import { formatDateVi, formatTimeVi } from '@/lib/format';
+import { dispatchUnreadCountSync, replaceUrlWithoutNavigation } from '@/lib/urlState';
 import { markThreadReadAction, sendMessageAction } from '@/server/actions/messages';
 import classes from './MessagesView.module.css';
 
 const POLL_INTERVAL_MS = 4000;
+const WARM_POLL_INTERVAL_MS = 8000;
+const IDLE_POLL_INTERVAL_MS = 12000;
 const PROFILE_CARD_GUARD_MS = 300;
 
 export interface MessagesViewProps {
@@ -427,7 +429,6 @@ export function MessagesView({
   initialThreadId,
   initialTodayDateStr,
 }: Readonly<MessagesViewProps>) {
-  const router = useRouter();
   const mounted = useMounted();
   const todayDateStr = initialTodayDateStr ?? (mounted ? formatDateVi(new Date()) : '');
   const [prevInitialThreads, setPrevInitialThreads] = useState<ChatThread[]>(initialThreads);
@@ -446,6 +447,16 @@ export function MessagesView({
   const prevThreadIdRef = useRef<string | undefined>(undefined);
   const latestSentAtRef = useRef<string | undefined>(undefined);
   const knownMessageIdsRef = useRef<Set<string>>(new Set());
+  const emptyPollStreakRef = useRef<number>(0);
+
+  const totalUnread = useMemo(
+    () => threads.reduce((sum, thread) => sum + thread.unreadCount, 0),
+    [threads]
+  );
+
+  useEffect(() => {
+    dispatchUnreadCountSync(totalUnread);
+  }, [totalUnread]);
 
   if (initialThreads !== prevInitialThreads) {
     setPrevInitialThreads(initialThreads);
@@ -538,8 +549,34 @@ export function MessagesView({
       return;
     }
 
+    // shortcut: Adaptive 4s-12s 1-query poll on activeThreadId to keep zero-PostgREST-RLS policy, upgrade to server-proxied SSE/Realtime above 500 concurrent chat tabs
     let inFlightController: AbortController | null = null;
+    let timerId: number | null = null;
     let cancelled = false;
+    emptyPollStreakRef.current = 0;
+
+    const getNextDelayMs = () => {
+      if (emptyPollStreakRef.current >= 6) {
+        return IDLE_POLL_INTERVAL_MS;
+      }
+      if (emptyPollStreakRef.current >= 3) {
+        return WARM_POLL_INTERVAL_MS;
+      }
+      return POLL_INTERVAL_MS;
+    };
+
+    const scheduleNext = () => {
+      if (cancelled || document.visibilityState !== 'visible') {
+        return;
+      }
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        void pollMessages();
+      }, getNextDelayMs());
+    };
 
     const pollMessages = async () => {
       if (cancelled || document.visibilityState !== 'visible') {
@@ -555,6 +592,7 @@ export function MessagesView({
       const afterCursor = latestSentAtRef.current;
       const query = afterCursor ? `?after=${encodeURIComponent(afterCursor)}` : '';
 
+      let receivedNew = false;
       try {
         const response = await fetch(`/api/messages/${activeThreadId}${query}`, {
           signal: controller.signal,
@@ -575,6 +613,7 @@ export function MessagesView({
           return;
         }
 
+        receivedNew = true;
         const hasNewPeerMessage = newMessages.some((msg) => msg.sender === 'peer');
         for (const msg of newMessages) {
           knownIds.add(msg.id);
@@ -608,25 +647,43 @@ export function MessagesView({
         if (error instanceof DOMException && error.name === 'AbortError') {
           return;
         }
+      } finally {
+        if (!cancelled) {
+          emptyPollStreakRef.current = receivedNew ? 0 : emptyPollStreakRef.current + 1;
+          scheduleNext();
+        }
       }
     };
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState !== 'visible' && inFlightController) {
-        inFlightController.abort();
-        inFlightController = null;
+      if (document.visibilityState !== 'visible') {
+        if (timerId !== null) {
+          window.clearTimeout(timerId);
+          timerId = null;
+        }
+        if (inFlightController) {
+          inFlightController.abort();
+          inFlightController = null;
+        }
+        return;
       }
+
+      emptyPollStreakRef.current = 0;
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+      void pollMessages();
     };
 
-    const intervalId = window.setInterval(() => {
-      void pollMessages();
-    }, POLL_INTERVAL_MS);
-
+    scheduleNext();
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       cancelled = true;
-      window.clearInterval(intervalId);
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (inFlightController) {
         inFlightController.abort();
@@ -642,14 +699,11 @@ export function MessagesView({
     : undefined;
   const contextJobId = contextCompany ? contextJobIdByCompanyId[contextCompany.id] : undefined;
 
-  const handleSelectThread = useCallback(
-    (threadId: string) => {
-      setSelectedThreadId(threadId);
-      setMobileShowChat(true);
-      router.replace(`/messages?threadId=${threadId}`, { scroll: false });
-    },
-    [router]
-  );
+  const handleSelectThread = useCallback((threadId: string) => {
+    setSelectedThreadId(threadId);
+    setMobileShowChat(true);
+    replaceUrlWithoutNavigation(`/messages?threadId=${threadId}`);
+  }, []);
 
   const dispatchSend = useCallback(
     async (params: {
@@ -659,6 +713,7 @@ export function MessagesView({
       includeProfileCard: boolean;
     }) => {
       const { threadId, tempId, text, includeProfileCard } = params;
+      emptyPollStreakRef.current = 0;
 
       try {
         const result = await sendMessageAction({

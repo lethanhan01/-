@@ -1,0 +1,63 @@
+.wrapper {
+  position: relative;
+  width: 100%;
+}
+
+.mapContainer {
+  width: 100%;
+  height: rem(280px);
+  border-radius: var(--mantine-radius-md);
+  border: 1px solid var(--mantine-color-default-border);
+  overflow: hidden;
+  cursor: crosshair;
+
+  @media (max-width: $mantine-breakpoint-sm) {
+    height: rem(240px);
+  }
+}
+
+.controlGroup {
+  position: absolute;
+  top: var(--mantine-spacing-xs);
+  right: var(--mantine-spacing-xs);
+  z-index: 2;
+  border-radius: var(--mantine-radius-sm);
+  box-shadow: var(--mantine-shadow-sm);
+}
+
+.pinButton {
+  width: rem(34px);
+  height: rem(36px);
+  padding-bottom: rem(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  cursor: grab;
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+.pinShape {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: rem(28px);
+  height: rem(28px);
+  border-radius: 50% 50% 50% 0;
+  background-color: var(--mantine-color-danger-filled);
+  border: rem(2px) solid var(--mantine-color-body);
+  box-shadow:
+    0 0 0 rem(1px) var(--mantine-color-default-border),
+    var(--mantine-shadow-sm);
+  transform: rotate(-45deg);
+}
+
+.pinIcon {
+  display: block;
+  color: var(--mantine-primary-color-contrast);
+  transform: rotate(45deg);
+}

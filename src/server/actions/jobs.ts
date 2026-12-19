@@ -8,6 +8,7 @@ import {
   submitApplicationSchema,
   submitScamReportSchema,
 } from '@/domain/schemas';
+import { CACHE_TAGS, invalidateCacheTag } from '@/server/cache/dataCache';
 import { requireOnboardedUser } from '@/server/dal/auth';
 import { ForbiddenError, NotFoundError } from '@/server/dal/errors';
 import { getDb } from '@/server/db';
@@ -185,6 +186,7 @@ export async function shareTrustedJobAction(
       };
     });
 
+    invalidateCacheTag(CACHE_TAGS.COMPANIES_DIRECTORY);
     revalidatePath('/');
     revalidatePath('/community');
     revalidatePath('/profile');
@@ -246,16 +248,6 @@ export async function submitApplicationAction(
 
       if (matchingShifts.length !== uniqueShiftIds.length) {
         throw new ForbiddenError('Một hoặc nhiều ca làm việc được chọn không thuộc công việc này.');
-      }
-
-      const [existingApplication] = await tx
-        .select({ id: applications.id })
-        .from(applications)
-        .where(and(eq(applications.jobId, job.id), eq(applications.applicantId, user.id)))
-        .limit(1);
-
-      if (existingApplication) {
-        throw new ForbiddenError('Bạn đã nộp hồ sơ cho công việc này trước đó.');
       }
 
       const shiftLabelById = new Map(matchingShifts.map((shift) => [shift.id, shift.label]));
@@ -375,7 +367,9 @@ export async function submitScamReportAction(
       return created.id;
     });
 
+    invalidateCacheTag(CACHE_TAGS.COMPANIES_DIRECTORY);
     revalidatePath(`/jobs/${parsed.data.jobId}`);
+    invalidateCacheTag(CACHE_TAGS.COMPANIES_DIRECTORY);
     revalidatePath('/');
     revalidatePath('/community');
     revalidatePath('/profile');

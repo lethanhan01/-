@@ -205,7 +205,9 @@ export async function seedDatabase(
             reputationPoints: sql`excluded.reputation_points`,
             verifiedStudent: sql`excluded.verified_student`,
             scheduleSetupCompleted: sql`excluded.schedule_setup_completed`,
-            anchorZoneId: sql`excluded.anchor_zone_id`,
+            anchorLabel: sql`excluded.anchor_label`,
+            anchorLat: sql`excluded.anchor_lat`,
+            anchorLng: sql`excluded.anchor_lng`,
             updatedAt: sql`excluded.updated_at`,
           },
         });

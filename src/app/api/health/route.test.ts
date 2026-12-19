@@ -30,6 +30,7 @@ describe('GET /api/health', () => {
     const response = await GET();
 
     expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
     await expect(response.json()).resolves.toEqual({ ok: true, db: 'unconfigured' });
     expect(mockExecute).not.toHaveBeenCalled();
   });
@@ -41,14 +42,15 @@ describe('GET /api/health', () => {
     const response = await GET();
 
     expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
     await expect(response.json()).resolves.toEqual({ ok: true, db: 'connected' });
     expect(mockExecute).toHaveBeenCalledTimes(1);
   });
 
-  it('recovers with 200 { ok: true, db: "connected" } after a transient 57014 error on retry', async () => {
+  it('recovers with 200 { ok: true, db: "connected" } after a transient 08006 error on retry', async () => {
     process.env.DATABASE_URL = 'postgresql://user:pass@localhost:5432/postgres';
     mockExecute
-      .mockRejectedValueOnce(new Error('Failed query', { cause: { code: '57014' } }))
+      .mockRejectedValueOnce(new Error('Failed query', { cause: { code: '08006' } }))
       .mockResolvedValueOnce([{ '?column?': 1 }]);
 
     const response = await GET();
@@ -65,6 +67,7 @@ describe('GET /api/health', () => {
     const response = await GET();
 
     expect(response.status).toBe(503);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
     await expect(response.json()).resolves.toEqual({ ok: false, db: 'error' });
   });
 });

@@ -29,6 +29,16 @@ export const signUpSchema = z.object({
   phone: z.string().trim().min(9, 'Số điện thoại không hợp lệ').max(20),
 });
 
+export const anchorPointSchema = z.object({
+  label: z
+    .string()
+    .trim()
+    .min(1, 'Vui lòng nhập tên điểm neo')
+    .max(160, 'Tên điểm neo tối đa 160 ký tự'),
+  lat: z.number().finite('Vĩ độ không hợp lệ').min(-90, 'Vĩ độ không hợp lệ').max(90),
+  lng: z.number().finite('Kinh độ không hợp lệ').min(-180, 'Kinh độ không hợp lệ').max(180),
+});
+
 export const updateProfileSchema = z.object({
   fullName: z.string().trim().min(2, 'Họ tên phải có ít nhất 2 ký tự').max(120).optional(),
   university: z.string().trim().min(3, 'Vui lòng nhập tên trường').max(160).optional(),
@@ -37,7 +47,7 @@ export const updateProfileSchema = z.object({
   phone: z.string().trim().min(9, 'Số điện thoại không hợp lệ').max(20).optional(),
   skills: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   bio: z.string().trim().max(1000).optional(),
-  anchorZoneId: z.string().trim().min(1).max(64).optional(),
+  anchorPoint: anchorPointSchema.nullable().optional(),
 });
 
 export const busyBlockSchema = z
@@ -239,10 +249,46 @@ const optionalPeriodsQuery = z.preprocess((val) => {
   return val;
 }, z.array(shiftPeriodSchema).optional());
 
+export const geocodeQuerySchema = z
+  .object({
+    q: z.string().trim().min(2, 'Từ khóa tìm kiếm cần ít nhất 2 ký tự').max(200).optional(),
+    lat: optionalCoercedNumber(z.coerce.number().finite().min(-90).max(90)),
+    lng: optionalCoercedNumber(z.coerce.number().finite().min(-180).max(180)),
+  })
+  .superRefine((data, ctx) => {
+    const hasQuery = data.q !== undefined;
+    const hasLat = data.lat !== undefined;
+    const hasLng = data.lng !== undefined;
+    const hasCoords = hasLat || hasLng;
+
+    if (hasLat !== hasLng) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Cần cung cấp đồng thời cả lat và lng',
+        path: [hasLat ? 'lng' : 'lat'],
+      });
+    }
+
+    if (hasQuery && hasCoords) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Chỉ truyền q (tìm địa chỉ) hoặc cặp lat/lng (tra cứu ngược)',
+        path: ['q'],
+      });
+    }
+
+    if (!hasQuery && !hasCoords) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Cần truyền từ khóa tìm kiếm q hoặc cặp tọa độ lat/lng',
+        path: ['q'],
+      });
+    }
+  });
+
 export const jobsFilterQuerySchema = z
   .object({
     q: z.string().trim().max(120).optional(),
-    zoneId: z.string().trim().min(1).max(64).optional(),
     lat: optionalCoercedNumber(z.coerce.number().finite().min(-90).max(90)),
     lng: optionalCoercedNumber(z.coerce.number().finite().min(-180).max(180)),
     radiusKm: optionalCoercedNumber(z.coerce.number().min(0.5).max(50)),
@@ -264,6 +310,22 @@ export const jobsFilterQuerySchema = z
     }
   });
 
+export const communitySortSchema = z.enum([
+  'newest',
+  'rating-desc',
+  'rating-asc',
+  'questions',
+  'warnings',
+]);
+
+export const communityFeedQuerySchema = z.object({
+  companyId: uuidSchema.optional(),
+  sort: communitySortSchema.optional(),
+  q: z.string().trim().max(120).optional(),
+  offset: z.coerce.number().int().min(0).max(100_000).optional().default(0),
+  limit: z.coerce.number().int().min(1).max(50).optional().default(20),
+});
+
 export const signUploadRequestSchema = z.discriminatedUnion('bucket', [
   z.object({
     bucket: z.literal('evidence-images'),
@@ -281,7 +343,9 @@ export const signUploadRequestSchema = z.discriminatedUnion('bucket', [
 
 export type SignInInput = z.infer<typeof signInSchema>;
 export type SignUpInput = z.infer<typeof signUpSchema>;
+export type AnchorPointInput = z.infer<typeof anchorPointSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
+export type GeocodeQueryInput = z.infer<typeof geocodeQuerySchema>;
 export type CreateReviewPostInput = z.infer<typeof createReviewPostSchema>;
 export type CreateQaOrWarningPostInput = z.infer<typeof createQaOrWarningPostSchema>;
 export type ShareTrustedJobInput = z.infer<typeof shareTrustedJobSchema>;
@@ -291,4 +355,6 @@ export type SubmitScamReportInput = z.infer<typeof submitScamReportSchema>;
 export type OpenThreadInput = z.infer<typeof openThreadSchema>;
 export type SendMessageInput = z.infer<typeof sendMessageSchema>;
 export type JobsFilterQuery = z.infer<typeof jobsFilterQuerySchema>;
+export type CommunitySortMode = z.infer<typeof communitySortSchema>;
+export type CommunityFeedQuery = z.infer<typeof communityFeedQuerySchema>;
 export type SignUploadRequest = z.infer<typeof signUploadRequestSchema>;

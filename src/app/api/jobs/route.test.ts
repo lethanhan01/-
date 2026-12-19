@@ -46,7 +46,7 @@ describe('GET /api/jobs', () => {
     mockRequireOnboardedUser.mockRejectedValue(new ForbiddenError('SCHEDULE_SETUP_REQUIRED'));
     mockGetFilteredJobsForUser.mockResolvedValue({
       items: [],
-      anchorZone: null,
+      anchorPoint: null,
       dedupeStats: { expiredHiddenCount: 0, mergedDuplicatesCount: 0 },
       busySchedule: { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] },
       syncedAt: '2026-03-01T10:00:00.000Z',
@@ -75,19 +75,19 @@ describe('GET /api/jobs', () => {
     expect(mockGetFilteredJobsForUser).not.toHaveBeenCalled();
   });
 
-  it('returns 200 with filtered jobs payload and forwards parsed filters', async () => {
+  it('returns 200 with filtered jobs payload and forwards parsed filters with anchorPointPromise', async () => {
+    const sampleAnchor = {
+      label: 'Phòng trọ Xuân Thủy',
+      lat: 21.0368,
+      lng: 105.7825,
+    };
     mockRequireOnboardedUser.mockResolvedValue({
       user: { id: USER_ID },
-      profile: { id: USER_ID, scheduleSetupCompleted: true },
+      profile: { id: USER_ID, scheduleSetupCompleted: true, anchorPoint: sampleAnchor },
     });
     mockGetFilteredJobsForUser.mockResolvedValue({
       items: [],
-      anchorZone: {
-        id: 'zone-bach-khoa-hn',
-        label: 'Đại học Bách khoa Hà Nội',
-        lat: 21.0056,
-        lng: 105.8431,
-      },
+      anchorPoint: sampleAnchor,
       dedupeStats: {
         expiredHiddenCount: 1,
         mergedDuplicatesCount: 2,
@@ -97,29 +97,27 @@ describe('GET /api/jobs', () => {
     });
 
     const request = new NextRequest(
-      'http://localhost:3000/api/jobs?q=barista&zoneId=zone-bach-khoa-hn&radiusKm=3.5&minWage=25000&minTrust=4&periods=evening,weekend&onlyMatch=true&status=urgent'
+      'http://localhost:3000/api/jobs?q=barista&radiusKm=3.5&minWage=25000&minTrust=4&periods=evening,weekend&onlyMatch=true&status=urgent'
     );
     const response = await GET(request);
 
     expect(response.status).toBe(200);
-    expect(mockGetFilteredJobsForUser).toHaveBeenCalledWith(USER_ID, {
-      search: 'barista',
-      zoneId: 'zone-bach-khoa-hn',
-      radiusKm: 3.5,
-      minWage: 25000,
-      minTrust: 4,
-      periods: ['evening', 'weekend'],
-      onlyMatchingSchedule: true,
-      status: 'urgent',
-    });
+    expect(mockGetFilteredJobsForUser).toHaveBeenCalledWith(
+      USER_ID,
+      expect.objectContaining({
+        search: 'barista',
+        radiusKm: 3.5,
+        minWage: 25000,
+        minTrust: 4,
+        periods: ['evening', 'weekend'],
+        onlyMatchingSchedule: true,
+        status: 'urgent',
+        anchorPointPromise: expect.any(Promise),
+      })
+    );
     await expect(response.json()).resolves.toEqual({
       items: [],
-      anchorZone: {
-        id: 'zone-bach-khoa-hn',
-        label: 'Đại học Bách khoa Hà Nội',
-        lat: 21.0056,
-        lng: 105.8431,
-      },
+      anchorPoint: sampleAnchor,
       dedupeStats: {
         expiredHiddenCount: 1,
         mergedDuplicatesCount: 2,
@@ -131,16 +129,11 @@ describe('GET /api/jobs', () => {
   it('forwards paired lat/lng query params as filter.origin and rejects unpaired coordinates with 400', async () => {
     mockRequireOnboardedUser.mockResolvedValue({
       user: { id: USER_ID },
-      profile: { id: USER_ID, scheduleSetupCompleted: true },
+      profile: { id: USER_ID, scheduleSetupCompleted: true, anchorPoint: null },
     });
     mockGetFilteredJobsForUser.mockResolvedValue({
       items: [],
-      anchorZone: {
-        id: 'zone-bach-khoa-hn',
-        label: 'Đại học Bách khoa Hà Nội',
-        lat: 21.0056,
-        lng: 105.8431,
-      },
+      anchorPoint: null,
       dedupeStats: { expiredHiddenCount: 0, mergedDuplicatesCount: 0 },
       busySchedule: { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] },
       syncedAt: '2026-03-01T10:00:00.000Z',
@@ -170,14 +163,14 @@ describe('GET /api/jobs', () => {
     );
   });
 
-  it('returns 200 with anchorZone: null when database has no anchor zones', async () => {
+  it('returns 200 with anchorPoint: null when user has not configured an anchor point', async () => {
     mockRequireOnboardedUser.mockResolvedValue({
       user: { id: USER_ID },
-      profile: { id: USER_ID, scheduleSetupCompleted: true },
+      profile: { id: USER_ID, scheduleSetupCompleted: true, anchorPoint: null },
     });
     mockGetFilteredJobsForUser.mockResolvedValue({
       items: [],
-      anchorZone: null,
+      anchorPoint: null,
       dedupeStats: { expiredHiddenCount: 0, mergedDuplicatesCount: 0 },
       busySchedule: { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] },
       syncedAt: '2026-03-01T10:00:00.000Z',
@@ -187,7 +180,7 @@ describe('GET /api/jobs', () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
       items: [],
-      anchorZone: null,
+      anchorPoint: null,
       dedupeStats: { expiredHiddenCount: 0, mergedDuplicatesCount: 0 },
       syncedAt: '2026-03-01T10:00:00.000Z',
     });

@@ -291,7 +291,6 @@ describe('JobOpenMap', () => {
     const { container } = render(
       <JobOpenMap
         center={{
-          id: 'zone-bach-khoa-hn',
           label: 'ĐH Bách khoa Hà Nội',
           lat: 21.0056,
           lng: 105.8431,
@@ -312,7 +311,7 @@ describe('JobOpenMap', () => {
     }
 
     const userMarker = mockState.markers.find(
-      (m) => m.element?.getAttribute('aria-label') === 'Vị trí khu vực neo'
+      (m) => m.element?.getAttribute('aria-label') === 'Vị trí điểm neo'
     );
     expect(userMarker?.anchor).toBe('bottom');
     expect(userMarker?.element?.querySelector('[data-kind="user-anchor"] svg')).not.toBeNull();
@@ -339,13 +338,14 @@ describe('JobOpenMap', () => {
     expect(screen.getByText('Tuyển gấp')).toBeInTheDocument();
     expect(screen.queryByText('Đã cập nhật')).not.toBeInTheDocument();
     expect(screen.queryByText('Sắp hết hạn')).not.toBeInTheDocument();
-    expect(screen.getByText('Khu vực neo')).toBeInTheDocument();
+    expect(screen.getByText('Điểm neo')).toBeInTheDocument();
     expect(screen.getByText(/ĐH Bách khoa Hà Nội/i)).toBeInTheDocument();
   });
 
-  it('renders empty-state without hardcoded coordinates when center is null and mounts job markers when GPS activates', async () => {
+  it('renders Hanoi default map with all job markers when center is null, exposes Đặt điểm neo, and transitions smoothly to GPS or a new anchor', async () => {
     const user = userEvent.setup();
     const onLocateClick = vi.fn();
+    const onEditAnchor = vi.fn();
     const items = buildSampleItems();
 
     const { rerender } = render(
@@ -358,13 +358,21 @@ describe('JobOpenMap', () => {
         locationSource="anchor"
         gpsPosition={null}
         onLocateClick={onLocateClick}
+        onEditAnchor={onEditAnchor}
       />
     );
 
-    expect(mockState.mapInitOptions).toHaveLength(0);
-    expect(
-      screen.getByText(/Chưa có dữ liệu Khu vực neo trong cơ sở dữ liệu/i)
-    ).toBeInTheDocument();
+    expect(mockState.mapInitOptions).toHaveLength(1);
+    expect(mockState.mapInitOptions[0]?.center).toEqual([105.8542, 21.0285]);
+    expect(mockState.mapInitOptions[0]?.zoom).toBe(12);
+    expect(mockState.markers.filter((m) => m.element?.dataset.status)).toHaveLength(items.length);
+    expect(mockState.markers.filter((m) => m.element?.dataset.source !== undefined)).toHaveLength(
+      0
+    );
+    expect(screen.getByText(/Chưa đặt điểm neo/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Đặt điểm neo/i }));
+    expect(onEditAnchor).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole('button', { name: /Dùng vị trí hiện tại/i }));
     expect(onLocateClick).toHaveBeenCalledTimes(1);
@@ -386,13 +394,34 @@ describe('JobOpenMap', () => {
         }}
         locateRevision={1}
         onLocateClick={onLocateClick}
+        onEditAnchor={onEditAnchor}
       />
     );
 
-    expect(mockState.mapInitOptions).toHaveLength(1);
-    expect(mockState.mapInitOptions[0]?.center).toEqual([105.8431, 21.0056]);
-    const jobMarkers = mockState.markers.filter((m) => m.element?.dataset.status);
-    expect(jobMarkers).toHaveLength(items.length);
+    expect(mockState.flyToCalls).toContainEqual(
+      expect.objectContaining({ center: [105.8431, 21.0056] })
+    );
+
+    // Rerender with newly configured anchor point
+    rerender(
+      <JobOpenMap
+        center={{ label: 'Phòng trọ Xuân Thủy', lat: 21.0368, lng: 105.7825 }}
+        radiusKm={5}
+        items={items}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+        locationSource="anchor"
+        gpsPosition={null}
+        locateRevision={1}
+        onLocateClick={onLocateClick}
+        onEditAnchor={onEditAnchor}
+      />
+    );
+
+    expect(mockState.flyToCalls).toContainEqual(
+      expect.objectContaining({ center: [105.7825, 21.0368] })
+    );
+    expect(screen.getByRole('button', { name: /Đổi điểm neo/i })).toBeInTheDocument();
   });
 
   it('calls onSelectJob, preserves marker DOM elements on selection change, and pans map', async () => {
@@ -403,7 +432,6 @@ describe('JobOpenMap', () => {
     const { rerender } = render(
       <JobOpenMap
         center={{
-          id: 'zone-bach-khoa-hn',
           label: 'ĐH Bách khoa Hà Nội',
           lat: 21.0056,
           lng: 105.8431,
@@ -432,7 +460,6 @@ describe('JobOpenMap', () => {
     rerender(
       <JobOpenMap
         center={{
-          id: 'zone-bach-khoa-hn',
           label: 'ĐH Bách khoa Hà Nội',
           lat: 21.0056,
           lng: 105.8431,
@@ -459,7 +486,6 @@ describe('JobOpenMap', () => {
     const onLocateClick = vi.fn();
     const onSwitchToAnchor = vi.fn();
     const hustCenter = {
-      id: 'zone-bach-khoa-hn',
       label: 'ĐH Bách khoa Hà Nội',
       lat: 21.0056,
       lng: 105.8431,
@@ -482,7 +508,7 @@ describe('JobOpenMap', () => {
     );
 
     const initialAnchorMarker = mockState.markers.find(
-      (m) => m.element?.getAttribute('aria-label') === 'Vị trí khu vực neo'
+      (m) => m.element?.getAttribute('aria-label') === 'Vị trí điểm neo'
     );
     expect(initialAnchorMarker?.lngLat).toEqual([105.8431, 21.0056]);
 
@@ -553,8 +579,8 @@ describe('JobOpenMap', () => {
       ])
     );
 
-    // 1-click switcher back to anchor zone
-    await user.click(screen.getByRole('button', { name: /Dùng khu vực neo/i }));
+    // 1-click switcher back to anchor point
+    await user.click(screen.getByRole('button', { name: /Dùng điểm neo/i }));
     expect(onSwitchToAnchor).toHaveBeenCalledTimes(1);
 
     rerender(
@@ -590,7 +616,6 @@ describe('JobOpenMap', () => {
   it('omits accuracy circle when accuracyMeters is out of [20, 2000] bounds or null', () => {
     const items = buildSampleItems();
     const hustCenter = {
-      id: 'zone-bach-khoa-hn',
       label: 'ĐH Bách khoa Hà Nội',
       lat: 21.0056,
       lng: 105.8431,
@@ -661,7 +686,6 @@ describe('JobOpenMap', () => {
         <ColorSchemeSetter scheme="dark" />
         <JobOpenMap
           center={{
-            id: 'zone-bach-khoa-hn',
             label: 'ĐH Bách khoa Hà Nội',
             lat: 21.0056,
             lng: 105.8431,
@@ -685,7 +709,6 @@ describe('JobOpenMap', () => {
     render(
       <JobOpenMap
         center={{
-          id: 'zone-bach-khoa-hn',
           label: 'ĐH Bách khoa Hà Nội',
           lat: 21.0056,
           lng: 105.8431,
@@ -723,7 +746,6 @@ describe('JobOpenMap', () => {
     render(
       <JobOpenMap
         center={{
-          id: 'zone-bach-khoa-hn',
           label: 'ĐH Bách khoa Hà Nội',
           lat: 21.0056,
           lng: 105.8431,
@@ -769,7 +791,6 @@ describe('JobOpenMap', () => {
     render(
       <JobOpenMap
         center={{
-          id: 'zone-bach-khoa-hn',
           label: 'ĐH Bách khoa Hà Nội',
           lat: 21.0056,
           lng: 105.8431,
@@ -783,7 +804,7 @@ describe('JobOpenMap', () => {
 
     expect(screen.getByText(/Bản đồ ghim việc làm quanh ĐH Bách khoa Hà Nội/i)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(items[1].company.name, 'i'))).toBeInTheDocument();
-    expect(screen.getByText('Khu vực neo')).toBeInTheDocument();
+    expect(screen.getByText('Điểm neo')).toBeInTheDocument();
     expect(screen.getByText('Đang tuyển')).toBeInTheDocument();
     expect(screen.getByText('Tuyển gấp')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Dùng vị trí hiện tại/i })).toBeInTheDocument();
@@ -795,7 +816,6 @@ describe('JobOpenMap', () => {
     const { unmount } = render(
       <JobOpenMap
         center={{
-          id: 'zone-bach-khoa-hn',
           label: 'ĐH Bách khoa Hà Nội',
           lat: 21.0056,
           lng: 105.8431,
@@ -828,5 +848,54 @@ describe('JobOpenMap', () => {
 
     unmount();
     expect(mockState.eventHandlers.styleimagemissing ?? []).toHaveLength(0);
+  });
+
+  it('diffs job markers by job.id on items update, reusing existing DOM button elements without removing unchanged markers', () => {
+    const items = buildSampleItems();
+    const { rerender } = render(
+      <JobOpenMap
+        center={{
+          label: 'ĐH Bách khoa Hà Nội',
+          lat: 21.0056,
+          lng: 105.8431,
+        }}
+        radiusKm={5}
+        items={items}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+      />
+    );
+
+    const initialJobMarkers = mockState.markers.filter((m) => m.element?.dataset.jobId);
+    expect(initialJobMarkers).toHaveLength(2);
+    const firstJobMarkerRecord = initialJobMarkers.find(
+      (m) => m.element?.dataset.jobId === items[0].job.id
+    );
+    const secondJobMarkerRecord = initialJobMarkers.find(
+      (m) => m.element?.dataset.jobId === items[1].job.id
+    );
+    expect(firstJobMarkerRecord?.removed).toBe(false);
+    expect(secondJobMarkerRecord?.removed).toBe(false);
+
+    // Rerender keeping items[0] and removing items[1]
+    rerender(
+      <JobOpenMap
+        center={{
+          label: 'ĐH Bách khoa Hà Nội',
+          lat: 21.0056,
+          lng: 105.8431,
+        }}
+        radiusKm={5}
+        items={[items[0]]}
+        selectedJobId={null}
+        onSelectJob={vi.fn()}
+      />
+    );
+
+    // items[0] marker was reused in place (not removed), while items[1] was removed
+    expect(firstJobMarkerRecord?.removed).toBe(false);
+    expect(secondJobMarkerRecord?.removed).toBe(true);
+    const totalCreatedJobMarkers = mockState.markers.filter((m) => m.element?.dataset.jobId);
+    expect(totalCreatedJobMarkers).toHaveLength(2);
   });
 });

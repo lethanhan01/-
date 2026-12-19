@@ -12,7 +12,7 @@ const {
   mockGetCommunityFeed,
   mockGetJobApplyDataById,
   mockGetJobDetailById,
-  mockGetBusyScheduleByUserId,
+  mockGetBusyBlocksByUserId,
   mockRedirect,
   mockNotFound,
 } = vi.hoisted(() => ({
@@ -25,7 +25,7 @@ const {
   mockGetCommunityFeed: vi.fn(),
   mockGetJobApplyDataById: vi.fn(),
   mockGetJobDetailById: vi.fn(),
-  mockGetBusyScheduleByUserId: vi.fn(),
+  mockGetBusyBlocksByUserId: vi.fn(),
   mockRedirect: vi.fn((path: string): never => {
     throw new Error(`NEXT_REDIRECT:${path}`);
   }),
@@ -62,7 +62,7 @@ vi.mock('@/server/dal/community', () => ({
 }));
 
 vi.mock('@/server/dal/profile', () => ({
-  getBusyScheduleByUserId: mockGetBusyScheduleByUserId,
+  getBusyBlocksByUserId: mockGetBusyBlocksByUserId,
   getUserActivityHistory: vi.fn(),
 }));
 
@@ -114,7 +114,11 @@ const BASE_PROFILE = {
   bio: '',
   reputationPoints: 20,
   verifiedStudent: true,
-  anchorZoneId: 'zone-bach-khoa-hn',
+  anchorPoint: {
+    label: 'Đại học Bách khoa Hà Nội',
+    lat: 21.0056,
+    lng: 105.8431,
+  },
   scheduleSetupCompleted: true,
 };
 
@@ -154,7 +158,7 @@ describe('1-RTT parallel route loading across (app) and /schedule/setup', () => 
     expect(mockGetUnreadMessagesCount).not.toHaveBeenCalled();
   });
 
-  it('JobsMapPage dispatches getFilteredJobsForUser with anchorZoneIdPromise in parallel and handles onboarding redirect cleanly', async () => {
+  it('JobsMapPage dispatches getFilteredJobsForUser with anchorPointPromise in parallel and handles onboarding redirect cleanly', async () => {
     let rejectOnboarded!: (err: Error) => void;
     const onboardedPromise = new Promise<never>((_resolve, reject) => {
       rejectOnboarded = reject;
@@ -162,11 +166,16 @@ describe('1-RTT parallel route loading across (app) and /schedule/setup', () => 
 
     mockRequireOnboardedUser.mockReturnValue(onboardedPromise);
     mockGetFilteredJobsForUser.mockImplementation(
-      async (_userId: string, filter?: { anchorZoneIdPromise?: Promise<string | null> }) => {
-        const zoneId = await filter?.anchorZoneIdPromise;
+      async (
+        _userId: string,
+        filter?: {
+          anchorPointPromise?: Promise<{ label: string; lat: number; lng: number } | null>;
+        }
+      ) => {
+        const anchorPoint = (await filter?.anchorPointPromise) ?? null;
         return {
           items: [],
-          anchorZone: zoneId ? { id: zoneId, label: 'Zone', lat: 21, lng: 105 } : null,
+          anchorPoint,
           dedupeStats: { expiredHiddenCount: 0, mergedDuplicatesCount: 0 },
           busySchedule: { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] },
           syncedAt: '2026-04-15T10:00:00.000Z',
@@ -181,10 +190,10 @@ describe('1-RTT parallel route loading across (app) and /schedule/setup', () => 
     expect(mockGetFilteredJobsForUser).toHaveBeenCalledTimes(1);
     const passedFilter = mockGetFilteredJobsForUser.mock.calls[0]?.[1] as {
       radiusKm?: number;
-      anchorZoneIdPromise?: Promise<string | null>;
+      anchorPointPromise?: Promise<{ label: string; lat: number; lng: number } | null>;
     };
     expect(passedFilter.radiusKm).toBe(10);
-    expect(passedFilter.anchorZoneIdPromise).toBeInstanceOf(Promise);
+    expect(passedFilter.anchorPointPromise).toBeInstanceOf(Promise);
 
     rejectOnboarded(new Error('NEXT_REDIRECT:/schedule/setup'));
 
@@ -265,21 +274,13 @@ describe('1-RTT parallel route loading across (app) and /schedule/setup', () => 
     });
 
     mockGetOrCreateProfile.mockReturnValue(profilePromise);
-    mockGetBusyScheduleByUserId.mockResolvedValue({
-      mon: [],
-      tue: [],
-      wed: [],
-      thu: [],
-      fri: [],
-      sat: [],
-      sun: [],
-    });
+    mockGetBusyBlocksByUserId.mockResolvedValue([]);
 
     const pagePromise = ScheduleSetupPage();
     await Promise.resolve();
 
     expect(mockGetOrCreateProfile).toHaveBeenCalledWith(BASE_USER);
-    expect(mockGetBusyScheduleByUserId).toHaveBeenCalledWith(USER_ID);
+    expect(mockGetBusyBlocksByUserId).toHaveBeenCalledWith(USER_ID);
 
     resolveProfile({ ...BASE_PROFILE, scheduleSetupCompleted: true });
     await expect(pagePromise).rejects.toThrow('NEXT_REDIRECT:/');

@@ -10,6 +10,7 @@ import type {
   Company,
   DedupeStats,
   MapJobItem,
+  StudentAnchorPoint,
   StudentAnchorZone,
   StudentProfile,
 } from '@/domain/types';
@@ -39,6 +40,7 @@ const mockSubmitApplicationAction = vi.hoisted(() => vi.fn());
 const mockSubmitScamReportAction = vi.hoisted(() => vi.fn());
 const mockShareTrustedJobAction = vi.hoisted(() => vi.fn());
 const mockCreatePostAction = vi.hoisted(() => vi.fn());
+const mockUpdateProfileAction = vi.hoisted(() => vi.fn());
 
 vi.mock('next/navigation', () => ({
   useRouter: () => mockRouter,
@@ -63,25 +65,79 @@ vi.mock('@/server/actions/community', () => ({
   createPostAction: mockCreatePostAction,
 }));
 
+vi.mock('@/server/actions/profile', () => ({
+  updateProfileAction: mockUpdateProfileAction,
+}));
+
+vi.mock('@/components/Map/AnchorPointModal', () => ({
+  AnchorPointModal: ({
+    opened,
+    initialValue,
+    onSave,
+    onClear,
+    onClose,
+  }: {
+    opened: boolean;
+    initialValue: StudentAnchorPoint | null;
+    onSave: (next: StudentAnchorPoint) => Promise<boolean> | boolean;
+    onClear?: () => Promise<boolean> | boolean;
+    onClose: () => void;
+  }) =>
+    opened ? (
+      <Box data-testid="mock-anchor-modal">
+        <Button
+          type="button"
+          onClick={() => {
+            void onSave({
+              label: 'Phòng trọ Cầu Giấy',
+              lat: 21.0368,
+              lng: 105.7825,
+            });
+          }}
+        >
+          Lưu neo thử nghiệm
+        </Button>
+        {initialValue && onClear ? (
+          <Button
+            type="button"
+            onClick={() => {
+              void onClear();
+            }}
+          >
+            Xóa neo thử nghiệm
+          </Button>
+        ) : null}
+        <Button type="button" onClick={onClose}>
+          Đóng neo thử nghiệm
+        </Button>
+      </Box>
+    ) : null,
+}));
+
 vi.mock('@/components/Map/JobOpenMapDynamic', () => ({
   JobOpenMapDynamic: ({
+    center,
     items,
     selectedJobId,
     locationSource,
     onLocateClick,
     onSwitchToAnchor,
+    onEditAnchor,
   }: {
+    center: StudentAnchorPoint | null;
     items: MapJobItem[];
     selectedJobId: string | null;
     locationSource?: 'anchor' | 'gps';
     onLocateClick?: () => void;
     onSwitchToAnchor?: () => void;
+    onEditAnchor?: () => void;
   }) => (
     <Box
       data-testid="job-open-map-mock"
       data-count={String(items.length)}
       data-selected-job-id={selectedJobId ?? ''}
       data-location-source={locationSource ?? 'anchor'}
+      data-anchor-label={center?.label ?? ''}
     >
       {onLocateClick ? (
         <Button type="button" onClick={onLocateClick}>
@@ -91,6 +147,11 @@ vi.mock('@/components/Map/JobOpenMapDynamic', () => ({
       {onSwitchToAnchor ? (
         <Button type="button" onClick={onSwitchToAnchor}>
           Chuyển neo thử nghiệm
+        </Button>
+      ) : null}
+      {onEditAnchor ? (
+        <Button type="button" onClick={onEditAnchor}>
+          Mở chọn neo thử nghiệm
         </Button>
       ) : null}
     </Box>
@@ -122,6 +183,12 @@ const SAMPLE_ANCHOR_ZONE: StudentAnchorZone = {
   lng: 105.8431,
 };
 
+const SAMPLE_ANCHOR_POINT: StudentAnchorPoint = {
+  label: TEST_UNIVERSITY,
+  lat: 21.0056,
+  lng: 105.8431,
+};
+
 const SAMPLE_DEDUPE_STATS: DedupeStats = {
   expiredHiddenCount: 1,
   mergedDuplicatesCount: 2,
@@ -139,7 +206,7 @@ const SAMPLE_PROFILE: StudentProfile = {
   bio: 'Sinh viên năm 3 rảnh các buổi tối T2-T4-T6 và cuối tuần.',
   reputationPoints: 45,
   verifiedStudent: true,
-  anchorZoneId: 'zone-bach-khoa-hn',
+  anchorPoint: SAMPLE_ANCHOR_POINT,
   scheduleSetupCompleted: true,
 };
 
@@ -352,7 +419,7 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
         return new Response(
           JSON.stringify({
             items: [SAMPLE_MAP_ITEMS[0]],
-            anchorZone: SAMPLE_ANCHOR_ZONE,
+            anchorPoint: SAMPLE_ANCHOR_POINT,
             dedupeStats: SAMPLE_DEDUPE_STATS,
             syncedAt: '2026-04-10T09:15:00.000Z',
           }),
@@ -362,7 +429,7 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
       return new Response(
         JSON.stringify({
           items: SAMPLE_MAP_ITEMS,
-          anchorZone: SAMPLE_ANCHOR_ZONE,
+          anchorPoint: SAMPLE_ANCHOR_POINT,
           dedupeStats: SAMPLE_DEDUPE_STATS,
           syncedAt: '2026-04-10T09:20:00.000Z',
         }),
@@ -376,7 +443,7 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
         <Notifications />
         <JobsMapView
           initialItems={SAMPLE_MAP_ITEMS}
-          anchorZone={SAMPLE_ANCHOR_ZONE}
+          anchorPoint={SAMPLE_ANCHOR_POINT}
           dedupeStats={SAMPLE_DEDUPE_STATS}
           initialSyncedAt="2026-04-10T09:00:00.000Z"
         />
@@ -403,7 +470,7 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
       new Response(
         JSON.stringify({
           items: [SAMPLE_MAP_ITEMS[0]],
-          anchorZone: SAMPLE_ANCHOR_ZONE,
+          anchorPoint: SAMPLE_ANCHOR_POINT,
           dedupeStats: SAMPLE_DEDUPE_STATS,
           syncedAt: '2026-04-10T09:30:00.000Z',
         }),
@@ -425,7 +492,7 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
       return new Response(
         JSON.stringify({
           items: [SAMPLE_MAP_ITEMS[0]],
-          anchorZone: SAMPLE_ANCHOR_ZONE,
+          anchorPoint: SAMPLE_ANCHOR_POINT,
           dedupeStats: SAMPLE_DEDUPE_STATS,
           syncedAt: '2026-04-10T09:40:00.000Z',
         }),
@@ -455,7 +522,7 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
         <Notifications />
         <JobsMapView
           initialItems={SAMPLE_MAP_ITEMS}
-          anchorZone={SAMPLE_ANCHOR_ZONE}
+          anchorPoint={SAMPLE_ANCHOR_POINT}
           dedupeStats={SAMPLE_DEDUPE_STATS}
           initialSyncedAt="2026-04-10T09:00:00.000Z"
         />
@@ -495,7 +562,7 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
         <Notifications />
         <JobsMapView
           initialItems={SAMPLE_MAP_ITEMS}
-          anchorZone={SAMPLE_ANCHOR_ZONE}
+          anchorPoint={SAMPLE_ANCHOR_POINT}
           dedupeStats={SAMPLE_DEDUPE_STATS}
           initialSyncedAt="2026-04-10T09:00:00.000Z"
         />
@@ -523,8 +590,8 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
       expect(lastUrl).toContain('lat=10.7769');
     });
 
-    // Clicking "Dùng khu vực neo" switches back to anchor and omits lat/lng
-    await user.click(screen.getByRole('button', { name: /Dùng khu vực neo/i }));
+    // Clicking "Dùng điểm neo" switches back to anchor and omits lat/lng
+    await user.click(screen.getByRole('button', { name: /Dùng điểm neo/i }));
     await waitFor(() => {
       const lastUrl = String(fetchMock.mock.calls.at(-1)?.[0] ?? '');
       expect(lastUrl).not.toContain('lat=');
@@ -544,7 +611,7 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
       <StrictMode>
         <JobsMapView
           initialItems={SAMPLE_MAP_ITEMS}
-          anchorZone={SAMPLE_ANCHOR_ZONE}
+          anchorPoint={SAMPLE_ANCHOR_POINT}
           dedupeStats={SAMPLE_DEDUPE_STATS}
           initialSyncedAt="2026-04-10T09:00:00.000Z"
         />
@@ -765,7 +832,83 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
     expect(mockRouter.refresh).not.toHaveBeenCalled();
   });
 
-  it('MH-01: renders neutral unreviewed badge and handles null anchorZone / null distanceKm gracefully', () => {
+  it('MH-01: renders neutral unreviewed badge, empty anchor banner, and supports configuring/clearing anchor point from modal (including switching back from GPS)', async () => {
+    const user = userEvent.setup();
+    const savedAnchor: StudentAnchorPoint = {
+      label: 'Phòng trọ Cầu Giấy',
+      lat: 21.0368,
+      lng: 105.7825,
+    };
+
+    mockUpdateProfileAction
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { ...SAMPLE_PROFILE, anchorPoint: savedAnchor },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { ...SAMPLE_PROFILE, anchorPoint: null },
+      });
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [SAMPLE_MAP_ITEMS[0]],
+            anchorPoint: null,
+            dedupeStats: SAMPLE_DEDUPE_STATS,
+            syncedAt: '2026-04-10T10:00:00.000Z',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [SAMPLE_MAP_ITEMS[0]],
+            anchorPoint: savedAnchor,
+            dedupeStats: SAMPLE_DEDUPE_STATS,
+            syncedAt: '2026-04-10T10:05:00.000Z',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: SAMPLE_MAP_ITEMS,
+            anchorPoint: null,
+            dedupeStats: SAMPLE_DEDUPE_STATS,
+            syncedAt: '2026-04-10T10:10:00.000Z',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: vi.fn((success: PositionCallback) => {
+          success({
+            coords: {
+              latitude: 21.01,
+              longitude: 105.82,
+              accuracy: 25,
+              altitude: null,
+              altitudeAccuracy: null,
+              heading: null,
+              speed: null,
+              toJSON: () => ({}),
+            },
+            timestamp: Date.now(),
+            toJSON: () => ({}),
+          });
+        }),
+      },
+    });
+
     const unreviewedCompany: Company = {
       ...SAMPLE_COMPANY_2,
       trustScore: 0,
@@ -785,7 +928,7 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
               matchPercent: 0,
             },
           ]}
-          anchorZone={null}
+          anchorPoint={null}
           dedupeStats={{ expiredHiddenCount: 0, mergedDuplicatesCount: 0 }}
           initialSyncedAt="2026-04-06T08:00:00.000Z"
         />
@@ -794,5 +937,128 @@ describe('Task 9: Core Jobs Flows (MH-01, MH-03, MH-06)', () => {
 
     expect(screen.getByText('Chưa có đánh giá')).toBeInTheDocument();
     expect(screen.queryByText(/NaN|0\.0 \(0 đánh giá\)/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Chưa thiết lập điểm neo/i)).toBeInTheDocument();
+
+    // Activate GPS first
+    await user.click(screen.getByRole('button', { name: /Định vị thử nghiệm/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('job-open-map-mock')).toHaveAttribute(
+        'data-location-source',
+        'gps'
+      );
+    });
+
+    // Open modal and save new anchor -> should switch back to 'anchor' and refetch without GPS lat/lng
+    await user.click(screen.getByRole('button', { name: /Mở chọn neo thử nghiệm/i }));
+    await user.click(screen.getByRole('button', { name: /Lưu neo thử nghiệm/i }));
+
+    await waitFor(() => {
+      expect(mockUpdateProfileAction).toHaveBeenCalledWith({ anchorPoint: savedAnchor });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('job-open-map-mock')).toHaveAttribute(
+        'data-location-source',
+        'anchor'
+      );
+      expect(screen.getByTestId('job-open-map-mock')).toHaveAttribute(
+        'data-anchor-label',
+        'Phòng trọ Cầu Giấy'
+      );
+    });
+    const afterSaveUrl = String(fetchMock.mock.calls.at(-1)?.[0] ?? '');
+    expect(afterSaveUrl).not.toContain('lat=');
+
+    // Clear anchor -> returns to empty state and refetches
+    await user.click(screen.getByRole('button', { name: /Mở chọn neo thử nghiệm/i }));
+    await user.click(screen.getByRole('button', { name: /Xóa neo thử nghiệm/i }));
+    await waitFor(() => {
+      expect(mockUpdateProfileAction).toHaveBeenCalledWith({ anchorPoint: null });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('job-open-map-mock')).toHaveAttribute('data-anchor-label', '');
+    });
+  });
+
+  it('MH-01 Perf: debounces rapid shift filter clicks into a single /api/jobs fetch', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      return new Response(
+        JSON.stringify({
+          items: [SAMPLE_MAP_ITEMS[0]],
+          anchorPoint: SAMPLE_ANCHOR_POINT,
+          dedupeStats: SAMPLE_DEDUPE_STATS,
+          syncedAt: '2026-04-10T10:15:00.000Z',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <JobsMapView
+        initialItems={SAMPLE_MAP_ITEMS}
+        anchorPoint={SAMPLE_ANCHOR_POINT}
+        dedupeStats={SAMPLE_DEDUPE_STATS}
+        initialSyncedAt="2026-04-10T09:00:00.000Z"
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /Mở bộ lọc/i }));
+    await user.click(screen.getByText('Ca Sáng'));
+    await user.click(screen.getByText('Ca Chiều'));
+    await user.click(screen.getByText('Ca Tối'));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+    const calledUrl = String(fetchMock.mock.calls[0]?.[0] ?? '');
+    expect(calledUrl).toContain('periods=morning%2Cafternoon%2Cevening');
+  });
+
+  it('MH-01 Perf: skips duplicate /api/jobs fetch when initial GPS is within 100m of SSR anchorPoint', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: vi.fn((success: PositionCallback) => {
+          success({
+            coords: {
+              latitude: SAMPLE_ANCHOR_POINT.lat + 0.0002,
+              longitude: SAMPLE_ANCHOR_POINT.lng + 0.0002,
+              accuracy: 15,
+              altitude: null,
+              altitudeAccuracy: null,
+              heading: null,
+              speed: null,
+              toJSON: () => ({}),
+            },
+            timestamp: Date.now(),
+            toJSON: () => ({}),
+          });
+        }),
+      },
+    });
+
+    render(
+      <JobsMapView
+        initialItems={SAMPLE_MAP_ITEMS}
+        anchorPoint={SAMPLE_ANCHOR_POINT}
+        dedupeStats={SAMPLE_DEDUPE_STATS}
+        initialSyncedAt="2026-04-10T09:00:00.000Z"
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /Định vị thử nghiệm/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('job-open-map-mock')).toHaveAttribute(
+        'data-location-source',
+        'gps'
+      );
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

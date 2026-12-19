@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { asc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { redirect } from 'next/navigation';
 import { cache } from 'react';
 import { uuidSchema } from '@/domain/schemas';
@@ -8,9 +8,10 @@ import type { StudentProfile } from '@/domain/types';
 import { isSupabaseConfigured } from '@/lib/env';
 import { getDb } from '@/server/db';
 import { withDbRetry } from '@/server/db/retry';
-import { anchorZones, profiles, type ProfileRow } from '@/server/db/schema';
+import { profiles } from '@/server/db/schema';
 import { createSupabaseServerClient } from '@/server/supabase/server';
 import { ForbiddenError, UnauthorizedError } from './errors';
+import { mapProfileRow } from './profileMapper';
 
 export interface SessionAuthUser {
   id: string;
@@ -31,24 +32,6 @@ function readMetadataString(
     }
   }
   return fallback;
-}
-
-function mapProfileRow(row: ProfileRow): StudentProfile {
-  return {
-    id: row.id,
-    fullName: row.fullName,
-    university: row.university,
-    major: row.major,
-    yearLabel: row.yearLabel,
-    phone: row.phone,
-    email: row.email,
-    skills: row.skills ?? [],
-    bio: row.bio,
-    reputationPoints: row.reputationPoints,
-    verifiedStudent: row.verifiedStudent,
-    anchorZoneId: row.anchorZoneId,
-    scheduleSetupCompleted: row.scheduleSetupCompleted,
-  };
 }
 
 export function isVerifiedStudentEmail(email: string, emailConfirmedAt: string | null): boolean {
@@ -146,12 +129,6 @@ export async function getOrCreateProfile(authUser: SessionAuthUser): Promise<Stu
     const yearLabel = readMetadataString(metadata, ['year_label', 'yearLabel'], 'Sinh viên');
     const phone = readMetadataString(metadata, ['phone'], '');
 
-    const [defaultZone] = await db
-      .select({ id: anchorZones.id })
-      .from(anchorZones)
-      .orderBy(asc(anchorZones.label))
-      .limit(1);
-
     await db
       .insert(profiles)
       .values({
@@ -163,7 +140,9 @@ export async function getOrCreateProfile(authUser: SessionAuthUser): Promise<Stu
         phone,
         email,
         verifiedStudent,
-        anchorZoneId: defaultZone?.id ?? null,
+        anchorLabel: null,
+        anchorLat: null,
+        anchorLng: null,
         scheduleSetupCompleted: false,
       })
       .onConflictDoNothing();

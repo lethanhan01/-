@@ -7,6 +7,7 @@ vi.mock('server-only', () => ({}));
 
 const {
   mockRevalidatePath,
+  mockRevalidateTag,
   mockHeaders,
   mockSignInWithPassword,
   mockSignUp,
@@ -19,6 +20,7 @@ const {
   mockGetDb,
 } = vi.hoisted(() => ({
   mockRevalidatePath: vi.fn(),
+  mockRevalidateTag: vi.fn(),
   mockHeaders: vi.fn(
     async () => new Headers({ host: 'localhost:3000', 'x-forwarded-proto': 'http' })
   ),
@@ -38,6 +40,7 @@ const {
 
 vi.mock('next/cache', () => ({
   revalidatePath: mockRevalidatePath,
+  revalidateTag: mockRevalidateTag,
 }));
 
 vi.mock('next/headers', () => ({
@@ -112,7 +115,11 @@ const BASE_PROFILE: StudentProfile = {
   bio: 'Sinh viên Bách khoa tìm việc part-time',
   reputationPoints: 45,
   verifiedStudent: true,
-  anchorZoneId: 'zone-bach-khoa-hn',
+  anchorPoint: {
+    label: 'Đại học Bách khoa Hà Nội',
+    lat: 21.0056,
+    lng: 105.8431,
+  },
   scheduleSetupCompleted: true,
 };
 
@@ -399,10 +406,23 @@ describe('Server Actions', () => {
   describe('profile actions', () => {
     it('updateProfileAction strips immutable email field and updates allowed profile fields including university', async () => {
       const updatedRow = {
-        ...BASE_PROFILE,
+        id: BASE_PROFILE.id,
         fullName: 'Nguyễn Minh Anh Updated',
         university: 'Đại học Bách khoa Hà Nội (K68)',
         major: 'Trí tuệ nhân tạo',
+        yearLabel: BASE_PROFILE.yearLabel,
+        phone: BASE_PROFILE.phone,
+        email: BASE_PROFILE.email,
+        skills: BASE_PROFILE.skills,
+        bio: BASE_PROFILE.bio,
+        reputationPoints: BASE_PROFILE.reputationPoints,
+        verifiedStudent: BASE_PROFILE.verifiedStudent,
+        scheduleSetupCompleted: BASE_PROFILE.scheduleSetupCompleted,
+        anchorLabel: 'Phòng trọ Ngõ Tự Do',
+        anchorLat: 21.0021,
+        anchorLng: 105.8452,
+        createdAt: new Date(),
+        updatedAt: new Date(),
       };
       const { db, updatedRecords } = createMockDb({
         updateQueue: [[updatedRow]],
@@ -413,19 +433,76 @@ describe('Server Actions', () => {
         fullName: 'Nguyễn Minh Anh Updated',
         university: 'Đại học Bách khoa Hà Nội (K68)',
         major: 'Trí tuệ nhân tạo',
+        anchorPoint: {
+          label: 'Phòng trọ Ngõ Tự Do',
+          lat: 21.0021,
+          lng: 105.8452,
+        },
         email: 'attacker@evil.com',
       });
 
       expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.data.anchorPoint).toEqual({
+          label: 'Phòng trọ Ngõ Tự Do',
+          lat: 21.0021,
+          lng: 105.8452,
+        });
+      }
       expect(updatedRecords).toHaveLength(1);
       const setPayload = updatedRecords[0].values as Record<string, unknown>;
       expect(setPayload.fullName).toBe('Nguyễn Minh Anh Updated');
       expect(setPayload.university).toBe('Đại học Bách khoa Hà Nội (K68)');
       expect(setPayload.major).toBe('Trí tuệ nhân tạo');
+      expect(setPayload.anchorLabel).toBe('Phòng trọ Ngõ Tự Do');
+      expect(setPayload.anchorLat).toBe(21.0021);
+      expect(setPayload.anchorLng).toBe(105.8452);
       expect('email' in setPayload).toBe(false);
       expect(mockRevalidatePath).toHaveBeenCalledWith('/profile');
       expect(mockRevalidatePath).toHaveBeenCalledWith('/jobs');
       expect(mockRevalidatePath).toHaveBeenCalledWith('/');
+    });
+
+    it('updateProfileAction clears all 3 anchor columns when anchorPoint is null and rejects invalid coordinates', async () => {
+      const clearedRow = {
+        id: BASE_PROFILE.id,
+        fullName: BASE_PROFILE.fullName,
+        university: BASE_PROFILE.university,
+        major: BASE_PROFILE.major,
+        yearLabel: BASE_PROFILE.yearLabel,
+        phone: BASE_PROFILE.phone,
+        email: BASE_PROFILE.email,
+        skills: BASE_PROFILE.skills,
+        bio: BASE_PROFILE.bio,
+        reputationPoints: BASE_PROFILE.reputationPoints,
+        verifiedStudent: BASE_PROFILE.verifiedStudent,
+        scheduleSetupCompleted: BASE_PROFILE.scheduleSetupCompleted,
+        anchorLabel: null,
+        anchorLat: null,
+        anchorLng: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      const { db, updatedRecords } = createMockDb({
+        updateQueue: [[clearedRow]],
+      });
+      mockGetDb.mockReturnValue(db);
+
+      const cleared = await updateProfileAction({ anchorPoint: null });
+      expect(cleared.ok).toBe(true);
+      if (cleared.ok) {
+        expect(cleared.data.anchorPoint).toBeNull();
+      }
+      expect(updatedRecords).toHaveLength(1);
+      const setPayload = updatedRecords[0].values as Record<string, unknown>;
+      expect(setPayload.anchorLabel).toBeNull();
+      expect(setPayload.anchorLat).toBeNull();
+      expect(setPayload.anchorLng).toBeNull();
+
+      const invalid = await updateProfileAction({
+        anchorPoint: { label: '', lat: 95, lng: 105.84 },
+      });
+      expect(invalid.ok).toBe(false);
     });
 
     it('saveBusyScheduleAction replaces busy blocks in transaction and returns blockCount', async () => {
@@ -543,6 +620,10 @@ describe('Server Actions', () => {
       });
 
       expect(result).toEqual({ ok: true, data: { commentId } });
+      expect(mockRequireOnboardedUser).toHaveBeenCalledWith({
+        mode: 'throw',
+        verification: 'claims',
+      });
       expect(mockRevalidatePath).toHaveBeenCalledWith('/community');
       expect(mockRevalidatePath).toHaveBeenCalledWith('/jobs', 'layout');
       expect(mockRevalidatePath).toHaveBeenCalledWith('/profile');
@@ -558,6 +639,10 @@ describe('Server Actions', () => {
 
       const addResult = await toggleHelpfulAction(POST_ID);
       expect(addResult).toEqual({ ok: true, data: { helpfulByMe: true, helpfulCount: 1 } });
+      expect(mockRequireOnboardedUser).toHaveBeenCalledWith({
+        mode: 'throw',
+        verification: 'claims',
+      });
       expect(addMock.insertedRecords).toHaveLength(1);
       expect(addMock.updatedRecords[0]?.values).toEqual({ helpfulCount: 1 });
 
@@ -609,6 +694,7 @@ describe('Server Actions', () => {
       });
 
       expect(result).toEqual({ ok: true, data: { jobId: JOB_ID, companyId: COMPANY_ID } });
+      expect(mockRevalidateTag).toHaveBeenCalledWith('companies-directory', 'max');
       expect(db.transaction).toHaveBeenCalledTimes(1);
       // 4 inserts: company, job_listings, job_shifts, job_edit_history
       expect(insertedRecords).toHaveLength(4);
@@ -669,7 +755,6 @@ describe('Server Actions', () => {
         selectQueue: [
           [{ id: JOB_ID, companyId: COMPANY_ID }],
           [{ id: SHIFT_ID, label: 'Ca Tối T2-T4-T6 (18:00 - 22:00)' }],
-          [],
         ],
         insertQueue: [[{ id: appId }]],
       });
@@ -697,31 +782,9 @@ describe('Server Actions', () => {
         status: 'submitted',
         attachmentPath: `${USER_ID}/${FILE_ID}.pdf`,
       });
-
-      const duplicateDb = createMockDb({
-        selectQueue: [
-          [{ id: JOB_ID, companyId: COMPANY_ID }],
-          [{ id: SHIFT_ID, label: 'Ca Tối T2-T4-T6 (18:00 - 22:00)' }],
-          [{ id: appId }],
-        ],
-      });
-      mockGetDb.mockReturnValue(duplicateDb.db);
-
-      const duplicateResult = await submitApplicationAction({
-        jobId: JOB_ID,
-        selectedShiftIds: [SHIFT_ID],
-        applicantName: 'Nguyễn Minh Anh',
-        university: TEST_UNIVERSITY,
-        phone: '0912345678',
-        email: 'minhanh@sis.hust.edu.vn',
-        confirmedTerms: true,
-      });
-
-      expect(duplicateResult.ok).toBe(false);
-      expect(duplicateDb.insertedRecords).toHaveLength(0);
     });
 
-    it('submitApplicationAction maps concurrent Postgres 23505 unique violation (direct and cause-wrapped) to duplicate error', async () => {
+    it('submitApplicationAction maps concurrent Postgres 23505 unique violation (direct and cause-wrapped) to duplicate error without pre-insert SELECT', async () => {
       const payload = {
         jobId: JOB_ID,
         selectedShiftIds: [SHIFT_ID],
@@ -742,7 +805,6 @@ describe('Server Actions', () => {
         selectQueue: [
           [{ id: JOB_ID, companyId: COMPANY_ID }],
           [{ id: SHIFT_ID, label: 'Ca Tối T2-T4-T6 (18:00 - 22:00)' }],
-          [],
         ],
         insertErrors: [directUniqueError],
       });
@@ -761,7 +823,6 @@ describe('Server Actions', () => {
         selectQueue: [
           [{ id: JOB_ID, companyId: COMPANY_ID }],
           [{ id: SHIFT_ID, label: 'Ca Tối T2-T4-T6 (18:00 - 22:00)' }],
-          [],
         ],
         insertErrors: [wrappedUniqueError],
       });
@@ -793,6 +854,7 @@ describe('Server Actions', () => {
       });
 
       expect(result).toEqual({ ok: true, data: { reportId } });
+      expect(mockRevalidateTag).toHaveBeenCalledWith('companies-directory', 'max');
       expect(insertedRecords).toHaveLength(1);
       // 2 updates: companies.warningFlag + profiles.reputationPoints
       expect(updatedRecords).toHaveLength(2);
@@ -916,6 +978,10 @@ describe('Server Actions', () => {
       const result = await markThreadReadAction(THREAD_ID);
 
       expect(result).toEqual({ ok: true, data: undefined });
+      expect(mockRequireOnboardedUser).toHaveBeenCalledWith({
+        mode: 'throw',
+        verification: 'claims',
+      });
       expect(insertedRecords).toHaveLength(1);
       expect(mockRevalidatePath).not.toHaveBeenCalled();
     });

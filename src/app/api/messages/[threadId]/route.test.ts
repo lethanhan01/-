@@ -122,10 +122,8 @@ describe('GET /api/messages/[threadId]', () => {
     const response = await GET(request, { params: Promise.resolve({ threadId: THREAD_ID }) });
 
     expect(response.status).toBe(200);
-    expect(mockRequireOnboardedUser).toHaveBeenCalledWith({
-      mode: 'throw',
-      verification: 'claims',
-    });
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(mockRequireOnboardedUser).not.toHaveBeenCalled();
     expect(mockGetThreadMessagesForUser).toHaveBeenCalledWith(USER_ID, THREAD_ID, afterIso);
     await expect(response.json()).resolves.toEqual({ messages });
   });

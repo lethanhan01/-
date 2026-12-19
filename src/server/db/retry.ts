@@ -1,8 +1,7 @@
 import 'server-only';
 
 const TRANSIENT_ERROR_CODES = new Set([
-  // PostgreSQL transient / timeout / connection SQLSTATE codes
-  '57014', // query_canceled / statement timeout
+  // PostgreSQL transient connection / shutdown SQLSTATE codes (excludes 57014 statement_timeout)
   '57P01', // admin_shutdown
   '57P02', // crash_shutdown
   '57P03', // cannot_connect_now
@@ -18,7 +17,7 @@ const TRANSIENT_ERROR_CODES = new Set([
 ]);
 
 const TRANSIENT_MESSAGE_RE =
-  /canceling statement due to statement timeout|connection terminated unexpectedly|client has encountered a connection error|timeout expired|connect_timeout|query read timeout/i;
+  /connection terminated unexpectedly|client has encountered a connection error|timeout expired|connect_timeout/i;
 
 const MAX_CAUSE_DEPTH = 3;
 
