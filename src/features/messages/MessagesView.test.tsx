@@ -64,7 +64,11 @@ const SAMPLE_PROFILE: StudentProfile = {
   bio: 'Sinh viên năm 3',
   reputationPoints: 60,
   verifiedStudent: true,
-  anchorZoneId: 'zone-bach-khoa-hn',
+  anchorPoint: {
+    label: 'Đại học Bách khoa Hà Nội',
+    lat: 21.0056,
+    lng: 105.8431,
+  },
   scheduleSetupCompleted: true,
 };
 

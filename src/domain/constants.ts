@@ -7,6 +7,11 @@ export const HANOI_BOUNDS = {
   maxLng: 106.2,
 } as const;
 
+export const HANOI_DEFAULT_CENTER = {
+  lat: 21.0285,
+  lng: 105.8542,
+} as const;
+
 export const PHOTO_FALLBACK = `data:image/svg+xml;utf8,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="360" viewBox="0 0 600 360"><rect width="600" height="360" fill="#E2E8F0"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#475569" font-family="sans-serif" font-size="20">Ảnh thực tế nơi làm việc</text></svg>'
 )}`;

@@ -6,28 +6,11 @@ import { busyScheduleSchema, updateProfileSchema } from '@/domain/schemas';
 import type { StudentProfile } from '@/domain/types';
 import { requireOnboardedUser } from '@/server/dal/auth';
 import { NotFoundError } from '@/server/dal/errors';
+import { mapProfileRow } from '@/server/dal/profileMapper';
 import { getDb } from '@/server/db';
-import { profiles, studentBusyBlocks, type ProfileRow } from '@/server/db/schema';
+import { profiles, studentBusyBlocks } from '@/server/db/schema';
 import type { ActionResult } from './types';
 import { mapActionError, validationErrorResult } from './validation';
-
-function mapProfileRow(row: ProfileRow): StudentProfile {
-  return {
-    id: row.id,
-    fullName: row.fullName,
-    university: row.university,
-    major: row.major,
-    yearLabel: row.yearLabel,
-    phone: row.phone,
-    email: row.email,
-    skills: row.skills ?? [],
-    bio: row.bio,
-    reputationPoints: row.reputationPoints,
-    verifiedStudent: row.verifiedStudent,
-    anchorZoneId: row.anchorZoneId,
-    scheduleSetupCompleted: row.scheduleSetupCompleted,
-  };
-}
 
 export async function updateProfileAction(input: unknown): Promise<ActionResult<StudentProfile>> {
   try {
@@ -62,8 +45,16 @@ export async function updateProfileAction(input: unknown): Promise<ActionResult<
     if (parsed.data.bio !== undefined) {
       updateValues.bio = parsed.data.bio;
     }
-    if (parsed.data.anchorZoneId !== undefined) {
-      updateValues.anchorZoneId = parsed.data.anchorZoneId;
+    if (parsed.data.anchorPoint !== undefined) {
+      if (parsed.data.anchorPoint === null) {
+        updateValues.anchorLabel = null;
+        updateValues.anchorLat = null;
+        updateValues.anchorLng = null;
+      } else {
+        updateValues.anchorLabel = parsed.data.anchorPoint.label;
+        updateValues.anchorLat = parsed.data.anchorPoint.lat;
+        updateValues.anchorLng = parsed.data.anchorPoint.lng;
+      }
     }
 
     const db = getDb();

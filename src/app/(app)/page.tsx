@@ -20,23 +20,23 @@ export default async function JobsMapPage({ searchParams }: Readonly<JobsMapPage
   const highlightJobId = parsedHighlight?.success ? parsedHighlight.data : undefined;
 
   const onboardedPromise = requireOnboardedUser({ mode: 'redirect' });
-  const anchorZoneIdPromise = onboardedPromise.then(
-    ({ profile }) => profile.anchorZoneId ?? null,
+  const anchorPointPromise = onboardedPromise.then(
+    ({ profile }) => profile.anchorPoint ?? null,
     () => null
   );
 
-  const [, { items, anchorZone, dedupeStats, syncedAt }] = await Promise.all([
+  const [, { items, anchorPoint, dedupeStats, syncedAt }] = await Promise.all([
     onboardedPromise,
     getFilteredJobsForUser(user.id, {
       radiusKm: 10,
-      anchorZoneIdPromise,
+      anchorPointPromise,
     }),
   ]);
 
   return (
     <JobsMapView
       initialItems={items}
-      anchorZone={anchorZone}
+      anchorPoint={anchorPoint}
       dedupeStats={dedupeStats}
       initialSyncedAt={syncedAt}
       highlightJobId={highlightJobId}

@@ -29,6 +29,12 @@ export interface StudentAnchorZone {
   lng: number;
 }
 
+export interface StudentAnchorPoint {
+  label: string;
+  lat: number;
+  lng: number;
+}
+
 export interface ClientGeoPosition {
   lat: number;
   lng: number;
@@ -50,7 +56,7 @@ export interface StudentProfile {
   bio: string;
   reputationPoints: number;
   verifiedStudent: boolean;
-  anchorZoneId: string | null;
+  anchorPoint: StudentAnchorPoint | null;
   scheduleSetupCompleted: boolean;
 }
 

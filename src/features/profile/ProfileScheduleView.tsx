@@ -11,6 +11,7 @@ import {
   IconHelp,
   IconHistory,
   IconIdBadge2,
+  IconMapPin,
   IconTrash,
   IconUpload,
   IconUser,
@@ -38,8 +39,10 @@ import {
 } from '@mantine/core';
 import { Dropzone } from '@mantine/dropzone';
 import { useForm } from '@mantine/form';
+import { useDisclosure } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
-import { computeFreeSummary, REPUTATION_TOOLTIP } from '@/domain/jobLogic';
+import { AnchorPointModal } from '@/components/Map/AnchorPointModal';
+import { computeFreeSummary, isWithinHanoiBounds, REPUTATION_TOOLTIP } from '@/domain/jobLogic';
 import {
   busyMapToBlocks,
   createEmptyBusyMap,
@@ -51,6 +54,7 @@ import {
   type ApplicationRecord,
   type BusyScheduleMap,
   type CommunityPost,
+  type StudentAnchorPoint,
   type StudentProfile,
   WEEKDAYS,
   type Weekday,
@@ -105,10 +109,12 @@ function ProfileTabPanel({
   profile,
   saving,
   onSaveProfile,
+  onOpenAnchorModal,
 }: Readonly<{
   profile: StudentProfile;
   saving: boolean;
   onSaveProfile: (values: ProfileFormValues) => Promise<void>;
+  onOpenAnchorModal: () => void;
 }>) {
   const form = useForm<ProfileFormValues>({
     mode: 'uncontrolled',
@@ -177,8 +183,7 @@ function ProfileTabPanel({
               <TextInput
                 readOnly
                 variant="filled"
-                label="Email sinh viên"
-                description="Email gắn với tài khoản đăng nhập, không thể thay đổi."
+                label="Email"
                 key={form.key('email')}
                 {...form.getInputProps('email')}
               />
@@ -204,39 +209,85 @@ function ProfileTabPanel({
         </Box>
       </Card>
 
-      <Card p="md" bg="var(--app-bg-subtle)">
-        <Stack gap="sm">
-          <Group gap="xs">
-            <IconIdBadge2 size={18} />
-            <Title order={2} size="h4">
-              Xem trước Thẻ hồ sơ chia sẻ (MH-05)
-            </Title>
-          </Group>
-          <Text size="xs" c="dimmed">
-            Thẻ này có thể gửi nhanh 1 chạm khi trò chuyện trao đổi kinh nghiệm với các sinh viên
-            khác ở MH-05.
-          </Text>
-          <Card p="md">
-            <Stack gap="xs">
-              <Group justify="space-between">
-                <Text fw={700}>{profile.fullName}</Text>
-                <Badge color="success">{profile.yearLabel}</Badge>
+      <Stack gap="md">
+        <Card p="md">
+          <Stack gap="sm">
+            <Group justify="space-between" wrap="wrap" gap="xs">
+              <Group gap="xs">
+                <IconMapPin size={18} />
+                <Title order={2} size="h4">
+                  Điểm neo tìm việc
+                </Title>
               </Group>
-              <Text size="xs" c="dimmed">
-                {profile.university} • {profile.major}
-              </Text>
-              <Text size="sm">{profile.bio}</Text>
-              <Group gap={6} wrap="wrap">
-                {profile.skills.map((skill) => (
-                  <Badge key={skill} size="xs" color="brand">
-                    {skill}
+              <Button
+                size="xs"
+                variant={profile.anchorPoint ? 'light' : 'filled'}
+                color="brand"
+                leftSection={<IconMapPin size={14} />}
+                onClick={onOpenAnchorModal}
+              >
+                {profile.anchorPoint ? 'Đổi điểm neo' : 'Đặt điểm neo'}
+              </Button>
+            </Group>
+            {profile.anchorPoint ? (
+              <Stack gap={4}>
+                <Text size="sm" fw={600}>
+                  {profile.anchorPoint.label}
+                </Text>
+                <Group gap="xs" wrap="wrap">
+                  <Badge size="xs" variant="light" color="neutral" className="app-tabular">
+                    {profile.anchorPoint.lat.toFixed(5)}, {profile.anchorPoint.lng.toFixed(5)}
                   </Badge>
-                ))}
-              </Group>
-            </Stack>
-          </Card>
-        </Stack>
-      </Card>
+                  {!isWithinHanoiBounds(profile.anchorPoint.lat, profile.anchorPoint.lng) ? (
+                    <Badge size="xs" variant="light" color="warning">
+                      Ngoài khu vực Hà Nội
+                    </Badge>
+                  ) : null}
+                </Group>
+              </Stack>
+            ) : (
+              <Text size="xs" c="dimmed">
+                Chưa thiết lập điểm neo. Đặt tọa độ trường học hoặc phòng trọ để hệ thống tính
+                khoảng cách và lọc việc làm quanh khu vực của bạn.
+              </Text>
+            )}
+          </Stack>
+        </Card>
+
+        <Card p="md" bg="var(--app-bg-subtle)">
+          <Stack gap="sm">
+            <Group gap="xs">
+              <IconIdBadge2 size={18} />
+              <Title order={2} size="h4">
+                Xem trước Thẻ hồ sơ chia sẻ (MH-05)
+              </Title>
+            </Group>
+            <Text size="xs" c="dimmed">
+              Thẻ này có thể gửi nhanh 1 chạm khi trò chuyện trao đổi kinh nghiệm với các sinh viên
+              khác ở MH-05.
+            </Text>
+            <Card p="md">
+              <Stack gap="xs">
+                <Group justify="space-between">
+                  <Text fw={700}>{profile.fullName}</Text>
+                  <Badge color="success">{profile.yearLabel}</Badge>
+                </Group>
+                <Text size="xs" c="dimmed">
+                  {profile.university} • {profile.major}
+                </Text>
+                <Text size="sm">{profile.bio}</Text>
+                <Group gap={6} wrap="wrap">
+                  {profile.skills.map((skill) => (
+                    <Badge key={skill} size="xs" color="brand">
+                      {skill}
+                    </Badge>
+                  ))}
+                </Group>
+              </Stack>
+            </Card>
+          </Stack>
+        </Card>
+      </Stack>
     </SimpleGrid>
   );
 }
@@ -787,7 +838,10 @@ export function ProfileScheduleView({
     useState<BusyScheduleMap>(initialBusySchedule);
   const [busySchedule, setBusySchedule] = useState<BusyScheduleMap>(initialBusySchedule);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [savingAnchor, setSavingAnchor] = useState(false);
   const [savingSchedule, setSavingSchedule] = useState(false);
+  const [anchorModalOpened, { open: openAnchorModal, close: closeAnchorModal }] =
+    useDisclosure(false);
 
   if (initialTab !== prevInitialTab) {
     setPrevInitialTab(initialTab);
@@ -849,6 +903,42 @@ export function ProfileScheduleView({
       });
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const handleUpdateAnchorPoint = async (next: StudentAnchorPoint | null): Promise<boolean> => {
+    setSavingAnchor(true);
+    try {
+      const result = await updateProfileAction({ anchorPoint: next });
+      if (!result.ok) {
+        notifications.show({
+          title: next ? 'Không thể lưu điểm neo' : 'Không thể xóa điểm neo',
+          message: result.error,
+          color: 'danger',
+        });
+        return false;
+      }
+
+      setCurrentProfile(result.data);
+      closeAnchorModal();
+      notifications.show({
+        title: next ? 'Đã cập nhật điểm neo' : 'Đã xóa điểm neo',
+        message: next
+          ? `Điểm neo tìm việc đã đổi sang "${result.data.anchorPoint?.label ?? next.label}".`
+          : 'Bản đồ việc làm sẽ hiển thị toàn Hà Nội cho tới khi bạn đặt điểm neo mới.',
+        color: 'success',
+      });
+      router.refresh();
+      return true;
+    } catch {
+      notifications.show({
+        title: next ? 'Không thể lưu điểm neo' : 'Không thể xóa điểm neo',
+        message: 'Đã có lỗi kết nối. Vui lòng thử lại.',
+        color: 'danger',
+      });
+      return false;
+    } finally {
+      setSavingAnchor(false);
     }
   };
 
@@ -949,6 +1039,7 @@ export function ProfileScheduleView({
             profile={currentProfile}
             saving={savingProfile}
             onSaveProfile={handleSaveProfile}
+            onOpenAnchorModal={openAnchorModal}
           />
         </Tabs.Panel>
 
@@ -965,6 +1056,15 @@ export function ProfileScheduleView({
           <HistoryTabPanel applications={applications} myPosts={myPosts} />
         </Tabs.Panel>
       </Tabs>
+
+      <AnchorPointModal
+        opened={anchorModalOpened}
+        onClose={closeAnchorModal}
+        initialValue={currentProfile.anchorPoint}
+        saving={savingAnchor}
+        onSave={(next) => handleUpdateAnchorPoint(next)}
+        onClear={() => handleUpdateAnchorPoint(null)}
+      />
     </Stack>
   );
 }

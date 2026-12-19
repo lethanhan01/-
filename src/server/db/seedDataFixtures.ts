@@ -57,7 +57,9 @@ export interface SeedProfile {
   reputationPoints: number;
   verifiedStudent: boolean;
   scheduleSetupCompleted: boolean;
-  anchorZoneId: string;
+  anchorLabel: string | null;
+  anchorLat: number | null;
+  anchorLng: number | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -1881,6 +1883,16 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
     lng: z.lng,
   }));
 
+  const anchorZoneById = new Map(anchorZones.map((zone) => [zone.id, zone]));
+  const anchorFromZone = (zoneId: string) => {
+    const zone = anchorZoneById.get(zoneId);
+    return {
+      anchorLabel: zone?.label ?? null,
+      anchorLat: zone?.lat ?? null,
+      anchorLng: zone?.lng ?? null,
+    };
+  };
+
   const profiles: SeedProfile[] = [
     {
       id: minhAnhId,
@@ -1895,7 +1907,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
       reputationPoints: 125,
       verifiedStudent: true,
       scheduleSetupCompleted: true,
-      anchorZoneId: 'zone-bach-khoa-hn',
+      ...anchorFromZone('zone-bach-khoa-hn'),
       createdAt: baseCreatedAt,
       updatedAt: offsetDate(nowMs, -2),
     },
@@ -1912,7 +1924,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
       reputationPoints: 80,
       verifiedStudent: true,
       scheduleSetupCompleted: true,
-      anchorZoneId: 'zone-bach-khoa-hn',
+      ...anchorFromZone('zone-bach-khoa-hn'),
       createdAt: baseCreatedAt,
       updatedAt: offsetDate(nowMs, -12),
     },
@@ -1929,7 +1941,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
       reputationPoints: 185,
       verifiedStudent: true,
       scheduleSetupCompleted: true,
-      anchorZoneId: 'zone-bach-khoa-hn',
+      ...anchorFromZone('zone-bach-khoa-hn'),
       createdAt: baseCreatedAt,
       updatedAt: baseCreatedAt,
     },
@@ -1946,7 +1958,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
       reputationPoints: 120,
       verifiedStudent: true,
       scheduleSetupCompleted: true,
-      anchorZoneId: 'zone-dong-da-hn',
+      ...anchorFromZone('zone-dong-da-hn'),
       createdAt: baseCreatedAt,
       updatedAt: baseCreatedAt,
     },
@@ -1963,7 +1975,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
       reputationPoints: 140,
       verifiedStudent: true,
       scheduleSetupCompleted: true,
-      anchorZoneId: 'zone-dong-da-hn',
+      ...anchorFromZone('zone-dong-da-hn'),
       createdAt: baseCreatedAt,
       updatedAt: baseCreatedAt,
     },
@@ -1980,7 +1992,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
       reputationPoints: 45,
       verifiedStudent: true,
       scheduleSetupCompleted: false,
-      anchorZoneId: 'zone-bach-khoa-hn',
+      ...anchorFromZone('zone-bach-khoa-hn'),
       createdAt: baseCreatedAt,
       updatedAt: baseCreatedAt,
     },
@@ -1997,7 +2009,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
       reputationPoints: 95,
       verifiedStudent: true,
       scheduleSetupCompleted: true,
-      anchorZoneId: 'zone-dong-da-hn',
+      ...anchorFromZone('zone-dong-da-hn'),
       createdAt: baseCreatedAt,
       updatedAt: baseCreatedAt,
     },
@@ -2014,7 +2026,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
       reputationPoints: 160,
       verifiedStudent: true,
       scheduleSetupCompleted: true,
-      anchorZoneId: 'zone-bach-khoa-hn',
+      ...anchorFromZone('zone-bach-khoa-hn'),
       createdAt: baseCreatedAt,
       updatedAt: baseCreatedAt,
     },
@@ -2031,7 +2043,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
       reputationPoints: 110,
       verifiedStudent: true,
       scheduleSetupCompleted: true,
-      anchorZoneId: 'zone-cau-giay-hn',
+      ...anchorFromZone('zone-cau-giay-hn'),
       createdAt: baseCreatedAt,
       updatedAt: baseCreatedAt,
     },
@@ -2048,7 +2060,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
       reputationPoints: 75,
       verifiedStudent: true,
       scheduleSetupCompleted: true,
-      anchorZoneId: 'zone-hoan-kiem-hn',
+      ...anchorFromZone('zone-hoan-kiem-hn'),
       createdAt: baseCreatedAt,
       updatedAt: baseCreatedAt,
     },
@@ -2065,7 +2077,7 @@ export function buildSeedRecords(nowMs: number = Date.now()): SeedRecords {
       reputationPoints: 60,
       verifiedStudent: true,
       scheduleSetupCompleted: false,
-      anchorZoneId: 'zone-bach-khoa-hn',
+      ...anchorFromZone('zone-bach-khoa-hn'),
       createdAt: baseCreatedAt,
       updatedAt: baseCreatedAt,
     },

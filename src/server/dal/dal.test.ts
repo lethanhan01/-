@@ -129,7 +129,7 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
     expect(isVerifiedStudentEmail('student@gmail.com', '2026-04-15T10:00:00Z')).toBe(false);
   });
 
-  it('creates profile idempotently with DB first anchorZone (or null when empty) and generic university fallback', async () => {
+  it('creates profile idempotently with null anchor point without querying anchor_zones', async () => {
     const createdRow = {
       id: USER_A,
       fullName: 'Nguyễn Minh Anh',
@@ -143,16 +143,28 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
       reputationPoints: 0,
       verifiedStudent: true,
       scheduleSetupCompleted: false,
-      anchorZoneId: null,
+      anchorLabel: null,
+      anchorLat: null,
+      anchorLng: null,
       createdAt: new Date('2026-04-15T10:00:00Z'),
       updatedAt: new Date('2026-04-15T10:00:00Z'),
     };
 
+    const queriedTables: unknown[] = [];
     const selectMock = vi
       .fn()
-      .mockReturnValueOnce({ from: vi.fn(() => makeSelectChain([])) })
-      .mockReturnValueOnce({ from: vi.fn(() => makeSelectChain([])) })
-      .mockReturnValueOnce({ from: vi.fn(() => makeSelectChain([createdRow])) });
+      .mockReturnValueOnce({
+        from: vi.fn((table: unknown) => {
+          queriedTables.push(table);
+          return makeSelectChain([]);
+        }),
+      })
+      .mockReturnValueOnce({
+        from: vi.fn((table: unknown) => {
+          queriedTables.push(table);
+          return makeSelectChain([createdRow]);
+        }),
+      });
 
     const onConflictDoNothing = vi.fn().mockResolvedValue(undefined);
     const values = vi.fn(() => ({ onConflictDoNothing }));
@@ -175,20 +187,23 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
       },
     });
 
+    expect(queriedTables).not.toContain(anchorZones);
     expect(insertMock).toHaveBeenCalledWith(profiles);
     expect(values).toHaveBeenCalledWith(
       expect.objectContaining({
         id: USER_A,
         fullName: 'Nguyễn Minh Anh',
         university: 'Chưa cập nhật',
-        anchorZoneId: null,
+        anchorLabel: null,
+        anchorLat: null,
+        anchorLng: null,
         verifiedStudent: true,
         scheduleSetupCompleted: false,
       })
     );
     expect(onConflictDoNothing).toHaveBeenCalledTimes(1);
     expect(profile.university).toBe('Chưa cập nhật');
-    expect(profile.anchorZoneId).toBeNull();
+    expect(profile.anchorPoint).toBeNull();
     expect(profile.verifiedStudent).toBe(true);
     expect(profile.scheduleSetupCompleted).toBe(false);
   });
@@ -207,7 +222,9 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
       reputationPoints: 40,
       verifiedStudent: true,
       scheduleSetupCompleted: true,
-      anchorZoneId: 'zone-bach-khoa-hn',
+      anchorLabel: 'KTX Bách Khoa',
+      anchorLat: 21.0056,
+      anchorLng: 105.8431,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -343,7 +360,9 @@ describe('DAL auth (isVerifiedStudentEmail, getOrCreateProfile, requireAuth, req
       reputationPoints: 0,
       verifiedStudent: true,
       scheduleSetupCompleted: false,
-      anchorZoneId: 'zone-bach-khoa-hn',
+      anchorLabel: null,
+      anchorLat: null,
+      anchorLng: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -427,11 +446,12 @@ describe('DAL jobs (Review Focus #1: malformed UUID never touches Postgres)', ()
         [
           {
             id: USER_A,
-            anchorZoneId: 'zone-bach-khoa-hn',
+            anchorLabel: 'KTX Bách Khoa',
+            anchorLat: 21.0056,
+            anchorLng: 105.8431,
           },
         ],
       ],
-      [anchorZones, TEST_ANCHOR_ZONES],
       [
         studentBusyBlocks,
         [
@@ -555,16 +575,19 @@ describe('DAL jobs (Review Focus #1: malformed UUID never touches Postgres)', ()
     expect(result.items).toHaveLength(1);
     expect(result.items[0].job.id).toBe(JOB_1);
     expect(result.items[0].matchPercent).toBe(50);
-    expect(result.anchorZone?.id).toBe('zone-bach-khoa-hn');
+    expect(result.anchorPoint).toEqual({
+      label: 'KTX Bách Khoa',
+      lat: 21.0056,
+      lng: 105.8431,
+    });
   });
 
-  it('returns anchorZone: null and distanceKm: null when anchor_zones table is empty, and excludes unreviewed companies when minTrust > 0', async () => {
+  it('returns anchorPoint: null and distanceKm: null when user has no configured anchor point, and excludes unreviewed companies when minTrust > 0', async () => {
     const now = new Date('2026-12-17T08:00:00.000Z');
     const future = new Date(Date.now() + 86_400_000 * 7);
 
     const tableRows = new Map<unknown, unknown[]>([
-      [profiles, [{ id: USER_A, anchorZoneId: null }]],
-      [anchorZones, []],
+      [profiles, [{ id: USER_A, anchorLabel: null, anchorLat: null, anchorLng: null }]],
       [studentBusyBlocks, []],
       [
         companies,
@@ -625,7 +648,7 @@ describe('DAL jobs (Review Focus #1: malformed UUID never touches Postgres)', ()
     });
 
     const unfiltered = await getFilteredJobsForUser(USER_A, { radiusKm: 5, minTrust: 0 });
-    expect(unfiltered.anchorZone).toBeNull();
+    expect(unfiltered.anchorPoint).toBeNull();
     expect(unfiltered.items).toHaveLength(1);
     expect(unfiltered.items[0].distanceKm).toBeNull();
 
@@ -633,14 +656,23 @@ describe('DAL jobs (Review Focus #1: malformed UUID never touches Postgres)', ()
     expect(highTrust.items).toHaveLength(0);
   });
 
-  it('uses custom filter.origin for distance calculation, radius filtering, and sorting while preserving anchorZone', async () => {
+  it('uses custom filter.origin for distance calculation, radius filtering, and sorting while preserving anchorPoint', async () => {
     const now = new Date('2026-12-17T08:00:00.000Z');
     const future = new Date(Date.now() + 86_400_000 * 7);
     const COMPANY_2 = '44444444-4444-4444-8444-444444444445';
 
     const tableRows = new Map<unknown, unknown[]>([
-      [[profiles][0], [{ id: USER_A, anchorZoneId: 'zone-bach-khoa-hn' }]],
-      [anchorZones, TEST_ANCHOR_ZONES],
+      [
+        profiles,
+        [
+          {
+            id: USER_A,
+            anchorLabel: 'KTX Bách Khoa',
+            anchorLat: 21.0056,
+            anchorLng: 105.8431,
+          },
+        ],
+      ],
       [studentBusyBlocks, []],
       [
         companies,
@@ -743,7 +775,11 @@ describe('DAL jobs (Review Focus #1: malformed UUID never touches Postgres)', ()
       radiusKm: 2,
     });
 
-    expect(filtered.anchorZone?.id).toBe('zone-bach-khoa-hn');
+    expect(filtered.anchorPoint).toEqual({
+      label: 'KTX Bách Khoa',
+      lat: 21.0056,
+      lng: 105.8431,
+    });
     expect(filtered.items).toHaveLength(1);
     expect(filtered.items[0].job.id).toBe(JOB_2);
     expect(filtered.items[0].distanceKm).toBeLessThan(0.1);
@@ -1231,7 +1267,9 @@ describe('DAL applications & profile guards', () => {
             reputationPoints: 80,
             verifiedStudent: true,
             scheduleSetupCompleted: true,
-            anchorZoneId: 'zone-bach-khoa-hn',
+            anchorLabel: 'KTX Bách Khoa',
+            anchorLat: 21.0056,
+            anchorLng: 105.8431,
             createdAt: t1,
             updatedAt: t1,
           },
@@ -1443,15 +1481,12 @@ describe('DAL applications & profile guards', () => {
     expect(fromMock).toHaveBeenCalledWith(chatMessages);
   });
 
-  it('getFilteredJobsForUser skips querying profiles when filter.zoneId is already provided', async () => {
+  it('getFilteredJobsForUser skips querying profiles and anchorZones when filter.anchorPointPromise is provided', async () => {
     const queriedTables: unknown[] = [];
     mockGetDb.mockReturnValue({
       select: vi.fn(() => ({
         from: vi.fn((table: unknown) => {
           queriedTables.push(table);
-          if (table === anchorZones) {
-            return makeSelectChain(TEST_ANCHOR_ZONES);
-          }
           return makeSelectChain([]);
         }),
       })),
@@ -1459,11 +1494,20 @@ describe('DAL applications & profile guards', () => {
 
     const result = await getFilteredJobsForUser(USER_A, {
       radiusKm: 10,
-      zoneId: 'zone-bach-khoa-hn',
+      anchorPointPromise: Promise.resolve({
+        label: 'Nhà riêng Cầu Giấy',
+        lat: 21.0368,
+        lng: 105.7825,
+      }),
     });
 
-    expect(result.anchorZone?.id).toBe('zone-bach-khoa-hn');
+    expect(result.anchorPoint).toEqual({
+      label: 'Nhà riêng Cầu Giấy',
+      lat: 21.0368,
+      lng: 105.7825,
+    });
     expect(queriedTables).not.toContain(profiles);
+    expect(queriedTables).not.toContain(anchorZones);
   });
 
   it('getFilteredJobsForUser fetches jobShifts and jobEditHistory in 1 parallel wave before jobListings resolves and ignores orphan rows', async () => {
@@ -1551,7 +1595,11 @@ describe('DAL applications & profile guards', () => {
 
     const resultPromise = getFilteredJobsForUser(USER_A, {
       radiusKm: 10,
-      anchorZoneIdPromise: Promise.resolve('zone-cau-giay-hn'),
+      anchorPointPromise: Promise.resolve({
+        label: 'Xuân Thủy - Cầu Giấy',
+        lat: 21.0368,
+        lng: 105.7825,
+      }),
     });
 
     await Promise.resolve();
@@ -1560,6 +1608,7 @@ describe('DAL applications & profile guards', () => {
     expect(queriedTables).toContain(jobShifts);
     expect(queriedTables).toContain(jobEditHistory);
     expect(queriedTables).not.toContain(profiles);
+    expect(queriedTables).not.toContain(anchorZones);
 
     resolveListings([
       {
@@ -1584,7 +1633,11 @@ describe('DAL applications & profile guards', () => {
     ]);
 
     const result = await resultPromise;
-    expect(result.anchorZone?.id).toBe('zone-cau-giay-hn');
+    expect(result.anchorPoint).toEqual({
+      label: 'Xuân Thủy - Cầu Giấy',
+      lat: 21.0368,
+      lng: 105.7825,
+    });
     expect(result.items).toHaveLength(1);
     expect(result.items[0]?.job.shifts.map((s) => s.id)).toEqual(['s-valid']);
     expect(result.items[0]?.job.editHistory).toHaveLength(1);
@@ -1737,7 +1790,9 @@ describe('DAL applications & profile guards', () => {
             reputationPoints: 50,
             verifiedStudent: true,
             scheduleSetupCompleted: true,
-            anchorZoneId: 'zone-bach-khoa-hn',
+            anchorLabel: 'KTX Bách Khoa',
+            anchorLat: 21.0056,
+            anchorLng: 105.8431,
             createdAt: t1,
             updatedAt: t1,
           },
@@ -1847,7 +1902,9 @@ describe('DAL applications & profile guards', () => {
             reputationPoints: 80,
             verifiedStudent: true,
             scheduleSetupCompleted: true,
-            anchorZoneId: 'zone-bach-khoa-hn',
+            anchorLabel: 'KTX Bách Khoa',
+            anchorLat: 21.0056,
+            anchorLng: 105.8431,
             createdAt: t1,
             updatedAt: t1,
           },
@@ -1889,14 +1946,14 @@ describe('DAL applications & profile guards', () => {
   });
 
   it('does not amplify retries beyond 2 attempts when a leaf query fails persistently with 57014 inside getFilteredJobsForUser', async () => {
-    let anchorZoneAttempts = 0;
+    let listingAttempts = 0;
     const timeoutErr = new Error('Failed query', { cause: { code: '57014' } });
 
     mockGetDb.mockReturnValue({
       select: vi.fn(() => ({
         from: vi.fn((table: unknown) => {
-          if (table === anchorZones) {
-            anchorZoneAttempts += 1;
+          if (table === jobListings) {
+            listingAttempts += 1;
             const failingChain: Record<string, unknown> = {
               orderBy: vi.fn(() => Promise.reject(timeoutErr)),
               where: vi.fn(() => failingChain),
@@ -1911,9 +1968,9 @@ describe('DAL applications & profile guards', () => {
       })),
     });
 
-    await expect(getFilteredJobsForUser(USER_A, { zoneId: 'zone-bach-khoa-hn' })).rejects.toBe(
-      timeoutErr
-    );
-    expect(anchorZoneAttempts).toBe(2);
+    await expect(
+      getFilteredJobsForUser(USER_A, { anchorPointPromise: Promise.resolve(null) })
+    ).rejects.toBe(timeoutErr);
+    expect(listingAttempts).toBe(2);
   });
 });

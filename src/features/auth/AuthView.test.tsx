@@ -44,7 +44,7 @@ const SAMPLE_PROFILE: StudentProfile = {
   bio: '',
   reputationPoints: 0,
   verifiedStudent: true,
-  anchorZoneId: 'zone-bach-khoa-hn',
+  anchorPoint: null,
   scheduleSetupCompleted: false,
 };
 

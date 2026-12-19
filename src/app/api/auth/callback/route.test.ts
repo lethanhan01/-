@@ -65,7 +65,7 @@ describe('GET /api/auth/callback', () => {
       bio: '',
       reputationPoints: 0,
       verifiedStudent: true,
-      anchorZoneId: 'zone-bach-khoa-hn',
+      anchorPoint: null,
       scheduleSetupCompleted: false,
     });
 
@@ -113,7 +113,7 @@ describe('GET /api/auth/callback', () => {
       bio: '',
       reputationPoints: 0,
       verifiedStudent: false,
-      anchorZoneId: 'zone-bach-khoa-hn',
+      anchorPoint: null,
       scheduleSetupCompleted: true,
     });
 

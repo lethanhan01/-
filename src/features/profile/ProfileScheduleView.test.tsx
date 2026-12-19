@@ -1,11 +1,13 @@
 import { render, screen, userEvent, waitFor } from '@test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Box, Button } from '@mantine/core';
 import { Notifications, notifications } from '@mantine/notifications';
 import { createEmptyBusyMap } from '@/domain/scheduleParser';
 import type {
   ApplicationRecord,
   BusyScheduleMap,
   CommunityPost,
+  StudentAnchorPoint,
   StudentProfile,
 } from '@/domain/types';
 
@@ -30,6 +32,51 @@ vi.mock('@/server/actions/profile', () => ({
   saveBusyScheduleAction: mockSaveBusyScheduleAction,
 }));
 
+vi.mock('@/components/Map/AnchorPointModal', () => ({
+  AnchorPointModal: ({
+    opened,
+    initialValue,
+    onSave,
+    onClear,
+    onClose,
+  }: {
+    opened: boolean;
+    initialValue: StudentAnchorPoint | null;
+    onSave: (next: StudentAnchorPoint) => Promise<boolean> | boolean;
+    onClear?: () => Promise<boolean> | boolean;
+    onClose: () => void;
+  }) =>
+    opened ? (
+      <Box data-testid="mock-profile-anchor-modal">
+        <Button
+          type="button"
+          onClick={() => {
+            void onSave({
+              label: 'Phòng trọ Ngõ Tự Do',
+              lat: 21.0021,
+              lng: 105.8452,
+            });
+          }}
+        >
+          Lưu điểm neo hồ sơ
+        </Button>
+        {initialValue && onClear ? (
+          <Button
+            type="button"
+            onClick={() => {
+              void onClear();
+            }}
+          >
+            Xóa điểm neo hồ sơ
+          </Button>
+        ) : null}
+        <Button type="button" onClick={onClose}>
+          Đóng modal hồ sơ
+        </Button>
+      </Box>
+    ) : null,
+}));
+
 import { ProfileScheduleView } from './ProfileScheduleView';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -51,7 +98,11 @@ const SAMPLE_PROFILE: StudentProfile = {
   bio: 'Sinh viên năm 3 tìm việc bán thời gian linh hoạt.',
   reputationPoints: 45,
   verifiedStudent: true,
-  anchorZoneId: 'zone-bach-khoa-hn',
+  anchorPoint: {
+    label: 'Đại học Bách khoa Hà Nội',
+    lat: 21.0056,
+    lng: 105.8431,
+  },
   scheduleSetupCompleted: true,
 };
 
@@ -149,10 +200,9 @@ describe('ProfileScheduleView (MH-02)', () => {
       </>
     );
 
-    const emailInput = screen.getByLabelText(/Email sinh viên/i) as HTMLInputElement;
+    const emailInput = screen.getByLabelText(/^Email/i) as HTMLInputElement;
     expect(emailInput).toHaveAttribute('readonly');
     expect(emailInput.value).toBe('minhanh@sis.hust.edu.vn');
-    expect(screen.queryByLabelText(/Khu vực neo|Khu vực học tập/i)).not.toBeInTheDocument();
 
     const fullNameInput = screen.getByLabelText(/Họ và tên/i);
     await user.clear(fullNameInput);
@@ -178,6 +228,58 @@ describe('ProfileScheduleView (MH-02)', () => {
 
     expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(/Đã lưu hồ sơ chuẩn/i)).toBeInTheDocument();
+  });
+
+  it('displays anchor point status on profile tab and updates or clears anchorPoint via AnchorPointModal', async () => {
+    const user = userEvent.setup();
+    const savedAnchor: StudentAnchorPoint = {
+      label: 'Phòng trọ Ngõ Tự Do',
+      lat: 21.0021,
+      lng: 105.8452,
+    };
+
+    mockUpdateProfileAction
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { ...SAMPLE_PROFILE, anchorPoint: savedAnchor },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { ...SAMPLE_PROFILE, anchorPoint: null },
+      });
+
+    render(
+      <>
+        <Notifications />
+        <ProfileScheduleView
+          profile={{ ...SAMPLE_PROFILE, anchorPoint: null }}
+          initialBusySchedule={createEmptyBusyMap()}
+          applications={SAMPLE_APPLICATIONS}
+          myPosts={SAMPLE_MY_POSTS}
+          initialTab="profile"
+        />
+      </>
+    );
+
+    expect(screen.getByText(/Chưa thiết lập điểm neo/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Đặt điểm neo/i }));
+    await user.click(screen.getByRole('button', { name: /Lưu điểm neo hồ sơ/i }));
+
+    await waitFor(() => {
+      expect(mockUpdateProfileAction).toHaveBeenCalledWith({ anchorPoint: savedAnchor });
+    });
+    expect(await screen.findByText('Phòng trọ Ngõ Tự Do')).toBeInTheDocument();
+    expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: /Đổi điểm neo/i }));
+    await user.click(screen.getByRole('button', { name: /Xóa điểm neo hồ sơ/i }));
+
+    await waitFor(() => {
+      expect(mockUpdateProfileAction).toHaveBeenCalledWith({ anchorPoint: null });
+    });
+    expect(await screen.findByText(/Chưa thiết lập điểm neo/i)).toBeInTheDocument();
+    expect(mockRouter.refresh).toHaveBeenCalledTimes(2);
   });
 
   it('adds minute-precision busy range, omits sample timetable button, and parses uploaded CSV via saveBusyScheduleAction', async () => {

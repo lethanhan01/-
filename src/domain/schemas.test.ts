@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { MAX_CV_BYTES, MAX_IMAGE_BYTES } from './constants';
 import {
   addCommentSchema,
+  anchorPointSchema,
   busyScheduleSchema,
   createQaOrWarningPostSchema,
   createReviewPostSchema,
+  geocodeQuerySchema,
   jobsFilterQuerySchema,
   openThreadSchema,
   sendMessageSchema,
@@ -87,16 +89,52 @@ describe('domain schemas', () => {
     });
   });
 
-  describe('updateProfileSchema', () => {
-    it('accepts valid profile updates and strips immutable email and scheduleSetupCompleted fields', () => {
+  describe('anchorPointSchema & updateProfileSchema', () => {
+    it('validates anchorPointSchema with non-empty trimmed label and finite lat/lng bounds', () => {
+      const valid = anchorPointSchema.safeParse({
+        label: '  KTX Đại học Bách khoa  ',
+        lat: 21.0056,
+        lng: 105.8431,
+      });
+      expect(valid.success).toBe(true);
+      if (valid.success) {
+        expect(valid.data).toEqual({
+          label: 'KTX Đại học Bách khoa',
+          lat: 21.0056,
+          lng: 105.8431,
+        });
+      }
+
+      expect(
+        anchorPointSchema.safeParse({ label: '   ', lat: 21.0056, lng: 105.8431 }).success
+      ).toBe(false);
+      expect(
+        anchorPointSchema.safeParse({ label: 'A'.repeat(161), lat: 21.0056, lng: 105.8431 }).success
+      ).toBe(false);
+      expect(
+        anchorPointSchema.safeParse({ label: 'Điểm neo', lat: 91, lng: 105.8431 }).success
+      ).toBe(false);
+      expect(
+        anchorPointSchema.safeParse({ label: 'Điểm neo', lat: 21.0056, lng: -181 }).success
+      ).toBe(false);
+      expect(
+        anchorPointSchema.safeParse({ label: 'Điểm neo', lat: Number.NaN, lng: 105.8431 }).success
+      ).toBe(false);
+    });
+
+    it('accepts valid profile updates with anchorPoint (object or null) and strips immutable fields', () => {
       const parsed = updateProfileSchema.safeParse({
         fullName: 'Trần Văn B',
         major: 'Kỹ thuật Máy tính',
         yearLabel: 'Năm 4',
         phone: '0987654321',
         skills: ['Pha chế', 'Tiếng Anh'],
-        bio: 'Tìm việc gần Bách Khoa',
-        anchorZoneId: 'zone-bach-khoa-hn',
+        bio: 'Tìm việc gần trường',
+        anchorPoint: {
+          label: 'Phòng trọ Cầu Giấy',
+          lat: 21.0368,
+          lng: 105.7825,
+        },
         scheduleSetupCompleted: true,
         email: 'hacker@evil.com',
       });
@@ -104,10 +142,45 @@ describe('domain schemas', () => {
       expect(parsed.success).toBe(true);
       if (parsed.success) {
         expect(parsed.data.fullName).toBe('Trần Văn B');
-        expect(parsed.data.anchorZoneId).toBe('zone-bach-khoa-hn');
+        expect(parsed.data.anchorPoint).toEqual({
+          label: 'Phòng trọ Cầu Giấy',
+          lat: 21.0368,
+          lng: 105.7825,
+        });
         expect('email' in parsed.data).toBe(false);
         expect('scheduleSetupCompleted' in parsed.data).toBe(false);
       }
+
+      const cleared = updateProfileSchema.safeParse({ anchorPoint: null });
+      expect(cleared.success).toBe(true);
+      if (cleared.success) {
+        expect(cleared.data.anchorPoint).toBeNull();
+      }
+    });
+  });
+
+  describe('geocodeQuerySchema', () => {
+    it('accepts forward search (?q=...) and reverse lookup (?lat=&lng=), rejecting invalid combinations', () => {
+      const search = geocodeQuerySchema.safeParse({ q: '  Đại học Kinh tế Quốc dân  ' });
+      expect(search.success).toBe(true);
+      if (search.success) {
+        expect(search.data.q).toBe('Đại học Kinh tế Quốc dân');
+      }
+
+      const reverse = geocodeQuerySchema.safeParse({ lat: '21.0056', lng: '105.8431' });
+      expect(reverse.success).toBe(true);
+      if (reverse.success) {
+        expect(reverse.data.lat).toBe(21.0056);
+        expect(reverse.data.lng).toBe(105.8431);
+      }
+
+      expect(geocodeQuerySchema.safeParse({}).success).toBe(false);
+      expect(geocodeQuerySchema.safeParse({ q: 'a' }).success).toBe(false);
+      expect(geocodeQuerySchema.safeParse({ lat: '21.0056' }).success).toBe(false);
+      expect(geocodeQuerySchema.safeParse({ lng: '105.8431' }).success).toBe(false);
+      expect(
+        geocodeQuerySchema.safeParse({ q: 'Bách Khoa', lat: '21.0056', lng: '105.8431' }).success
+      ).toBe(false);
     });
   });
 
@@ -382,7 +455,6 @@ describe('domain schemas', () => {
     it('coerces URL query string parameters cleanly', () => {
       const parsed = jobsFilterQuerySchema.safeParse({
         q: 'barista',
-        zoneId: 'zone-bach-khoa-hn',
         radiusKm: '3.5',
         minWage: '25000',
         minTrust: '4.0',

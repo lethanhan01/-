@@ -32,17 +32,19 @@ import {
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
+import { AnchorPointModal } from '@/components/Map/AnchorPointModal';
 import { JobOpenMapDynamic } from '@/components/Map/JobOpenMapDynamic';
 import { TrustBadge } from '@/components/TrustBadge/TrustBadge';
-import { formatVnd, JOB_STATUS_META } from '@/domain/jobLogic';
-import type { DedupeStats, MapJobItem, ShiftPeriod, StudentAnchorZone } from '@/domain/types';
+import { formatVnd, isWithinHanoiBounds, JOB_STATUS_META } from '@/domain/jobLogic';
+import type { DedupeStats, MapJobItem, ShiftPeriod, StudentAnchorPoint } from '@/domain/types';
 import { formatTimeVi } from '@/lib/format';
+import { updateProfileAction } from '@/server/actions/profile';
 import { type ClientLocationError, useClientLocation } from './useClientLocation';
 import classes from './JobsMapView.module.css';
 
 export interface JobsMapViewProps {
   initialItems: MapJobItem[];
-  anchorZone: StudentAnchorZone | null;
+  anchorPoint: StudentAnchorPoint | null;
   dedupeStats: DedupeStats;
   initialSyncedAt: string;
   highlightJobId?: string;
@@ -50,7 +52,7 @@ export interface JobsMapViewProps {
 
 interface JobsApiResponse {
   items: MapJobItem[];
-  anchorZone: StudentAnchorZone | null;
+  anchorPoint: StudentAnchorPoint | null;
   dedupeStats: DedupeStats;
   syncedAt: string;
 }
@@ -172,13 +174,13 @@ function JobListCard({
 
 export function JobsMapView({
   initialItems,
-  anchorZone: initialAnchorZone,
+  anchorPoint: initialAnchorPoint,
   dedupeStats: initialDedupeStats,
   initialSyncedAt,
   highlightJobId,
 }: Readonly<JobsMapViewProps>) {
   const [items, setItems] = useState<MapJobItem[]>(initialItems);
-  const [anchorZone, setAnchorZone] = useState<StudentAnchorZone | null>(initialAnchorZone);
+  const [anchorPoint, setAnchorPoint] = useState<StudentAnchorPoint | null>(initialAnchorPoint);
   const [dedupeStats, setDedupeStats] = useState<DedupeStats>(initialDedupeStats);
   const [syncedAt, setSyncedAt] = useState<string>(initialSyncedAt);
   const [onlyMatchingSchedule, setOnlyMatchingSchedule] = useState(false);
@@ -188,7 +190,10 @@ export function JobsMapView({
   const [selectedPeriods, setSelectedPeriods] = useState<ShiftPeriod[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(highlightJobId ?? null);
   const [isFetching, setIsFetching] = useState(false);
+  const [savingAnchor, setSavingAnchor] = useState(false);
   const [filtersOpened, { toggle: toggleFilters }] = useDisclosure(false);
+  const [anchorModalOpened, { open: openAnchorModal, close: closeAnchorModal }] =
+    useDisclosure(false);
 
   const handleLocationError = useCallback((error: ClientLocationError) => {
     notifications.show({
@@ -206,7 +211,7 @@ export function JobsMapView({
     locateRevision,
     isOutsideHanoi,
     requestLocation,
-    useAnchorZone,
+    useAnchorZone: switchToAnchorPoint,
   } = useClientLocation({ onError: handleLocationError });
 
   const activeOrigin = useMemo(
@@ -252,7 +257,7 @@ export function JobsMapView({
         }
 
         setItems(data.items);
-        setAnchorZone(data.anchorZone);
+        setAnchorPoint(data.anchorPoint);
         setDedupeStats(data.dedupeStats);
         setSyncedAt(data.syncedAt);
 
@@ -324,6 +329,100 @@ export function JobsMapView({
     []
   );
 
+  const handleSaveAnchorPoint = async (next: StudentAnchorPoint): Promise<boolean> => {
+    setSavingAnchor(true);
+    try {
+      const result = await updateProfileAction({ anchorPoint: next });
+      if (!result.ok) {
+        notifications.show({
+          title: 'Không thể lưu điểm neo',
+          message: result.error,
+          color: 'danger',
+        });
+        return false;
+      }
+
+      const savedAnchor = result.data.anchorPoint ?? next;
+      setAnchorPoint(savedAnchor);
+      closeAnchorModal();
+
+      const nextFilters: JobsFilterState = {
+        radiusKm,
+        minWage,
+        minTrust,
+        onlyMatchingSchedule,
+        selectedPeriods,
+        origin: null,
+      };
+      lastFetchedUrlRef.current = buildJobsApiUrl(nextFilters);
+      if (locationSource === 'gps') {
+        switchToAnchorPoint();
+      }
+      void fetchFilteredJobs(nextFilters);
+
+      notifications.show({
+        title: 'Đã cập nhật điểm neo',
+        message: `Tâm tìm việc đã chuyển về "${savedAnchor.label}".`,
+        color: 'success',
+      });
+      return true;
+    } catch {
+      notifications.show({
+        title: 'Không thể lưu điểm neo',
+        message: 'Đã có lỗi kết nối. Vui lòng thử lại.',
+        color: 'danger',
+      });
+      return false;
+    } finally {
+      setSavingAnchor(false);
+    }
+  };
+
+  const handleClearAnchorPoint = async (): Promise<boolean> => {
+    setSavingAnchor(true);
+    try {
+      const result = await updateProfileAction({ anchorPoint: null });
+      if (!result.ok) {
+        notifications.show({
+          title: 'Không thể xóa điểm neo',
+          message: result.error,
+          color: 'danger',
+        });
+        return false;
+      }
+
+      setAnchorPoint(null);
+      closeAnchorModal();
+
+      const nextFilters: JobsFilterState = {
+        radiusKm,
+        minWage,
+        minTrust,
+        onlyMatchingSchedule,
+        selectedPeriods,
+        origin: activeOrigin,
+      };
+      lastFetchedUrlRef.current = buildJobsApiUrl(nextFilters);
+      void fetchFilteredJobs(nextFilters);
+
+      notifications.show({
+        title: 'Đã xóa điểm neo',
+        message: 'Bản đồ đang hiển thị toàn bộ việc làm tại Hà Nội.',
+        color: 'success',
+      });
+      return true;
+    } catch {
+      notifications.show({
+        title: 'Không thể xóa điểm neo',
+        message: 'Đã có lỗi kết nối. Vui lòng thử lại.',
+        color: 'danger',
+      });
+      return false;
+    } finally {
+      setSavingAnchor(false);
+    }
+  };
+
   const handleManualRefresh = () => {
     void fetchFilteredJobs(
       {
@@ -337,6 +436,12 @@ export function JobsMapView({
       { notifyOnSuccess: true }
     );
   };
+
+  const isAnchorOutsideHanoi =
+    locationSource === 'anchor' &&
+    anchorPoint !== null &&
+    !isWithinHanoiBounds(anchorPoint.lat, anchorPoint.lng);
+  const isAnchorEmpty = locationSource === 'anchor' && anchorPoint === null;
 
   const activeItem = items.find((item) => item.job.id === selectedJobId) ?? items[0] ?? null;
   const refreshTooltip =
@@ -360,14 +465,14 @@ export function JobsMapView({
                   Vị trí hiện tại của bạn nằm ngoài khu vực Hà Nội (nơi tập trung dữ liệu việc làm).
                 </Text>
                 <Group gap="xs" wrap="wrap">
-                  {anchorZone ? (
+                  {anchorPoint ? (
                     <Button
                       size="compact-xs"
                       variant="filled"
                       color="brand"
-                      onClick={useAnchorZone}
+                      onClick={switchToAnchorPoint}
                     >
-                      Dùng khu vực neo
+                      Dùng điểm neo
                     </Button>
                   ) : null}
                   {radiusKm !== '0' ? (
@@ -384,9 +489,62 @@ export function JobsMapView({
               </Stack>
             </Alert>
           ) : null}
+          {isAnchorEmpty ? (
+            <Alert
+              color="brand"
+              variant="light"
+              icon={<IconMapPin size={18} />}
+              title="Chưa thiết lập điểm neo tìm việc"
+            >
+              <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                <Text size="xs">
+                  Đặt điểm neo (trường học hoặc phòng trọ) để tính khoảng cách và lọc việc theo bán
+                  kính.
+                </Text>
+                <Button size="compact-xs" variant="filled" color="brand" onClick={openAnchorModal}>
+                  Đặt điểm neo
+                </Button>
+              </Group>
+            </Alert>
+          ) : null}
+          {isAnchorOutsideHanoi ? (
+            <Alert
+              color="warning"
+              variant="light"
+              icon={<IconAlertTriangle size={18} />}
+              title="Điểm neo nằm ngoài khu vực Hà Nội"
+            >
+              <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                <Text size="xs">
+                  Dữ liệu việc làm hiện tập trung ở Hà Nội. Bạn có thể đổi điểm neo hoặc xem toàn Hà
+                  Nội.
+                </Text>
+                <Group gap="xs">
+                  <Button
+                    size="compact-xs"
+                    variant="filled"
+                    color="brand"
+                    onClick={openAnchorModal}
+                  >
+                    Đổi điểm neo
+                  </Button>
+                  {radiusKm !== '0' ? (
+                    <Button
+                      size="compact-xs"
+                      variant="light"
+                      color="neutral"
+                      onClick={() => setRadiusKm('0')}
+                    >
+                      Xem toàn Hà Nội
+                    </Button>
+                  ) : null}
+                </Group>
+              </Group>
+            </Alert>
+          ) : null}
           <Box className={classes.mapSlot}>
             <JobOpenMapDynamic
-              center={anchorZone}
+              center={anchorPoint}
               radiusKm={Number(radiusKm) > 0 ? Number(radiusKm) : null}
               items={items}
               selectedJobId={activeItem?.job.id ?? null}
@@ -396,7 +554,8 @@ export function JobsMapView({
               isLocating={isLocating}
               locateRevision={locateRevision}
               onLocateClick={() => requestLocation()}
-              onSwitchToAnchor={useAnchorZone}
+              onSwitchToAnchor={switchToAnchorPoint}
+              onEditAnchor={openAnchorModal}
             />
           </Box>
         </Stack>
@@ -627,6 +786,15 @@ export function JobsMapView({
           </ScrollArea>
         </Stack>
       </Grid.Col>
+
+      <AnchorPointModal
+        opened={anchorModalOpened}
+        onClose={closeAnchorModal}
+        initialValue={anchorPoint}
+        saving={savingAnchor}
+        onSave={handleSaveAnchorPoint}
+        onClear={handleClearAnchorPoint}
+      />
     </Grid>
   );
 }

@@ -20,6 +20,7 @@ import type {
   MapJobItem,
   RawJobListing,
   ShiftPeriod,
+  StudentAnchorPoint,
   StudentAnchorZone,
 } from '@/domain/types';
 import { getDb } from '@/server/db';
@@ -38,6 +39,7 @@ import {
 import { getExistingApplicationForJob } from './applications';
 import { getCommunityPostsByCompanyId, loadCompaniesWithPhotos, mapCompanyRow } from './community';
 import { getAnchorZones, getBusyScheduleByUserId } from './profile';
+import { mapAnchorPointFromRow } from './profileMapper';
 
 export interface JobsFilterInput {
   radiusKm?: number;
@@ -46,8 +48,7 @@ export interface JobsFilterInput {
   onlyMatchingSchedule?: boolean;
   periods?: ShiftPeriod[];
   search?: string;
-  zoneId?: string;
-  anchorZoneIdPromise?: Promise<string | null>;
+  anchorPointPromise?: Promise<StudentAnchorPoint | null>;
   origin?: { lat: number; lng: number };
   status?: JobStatus;
 }
@@ -159,22 +160,21 @@ export async function getFilteredJobsForUser(
   filter?: JobsFilterInput
 ): Promise<{
   items: MapJobItem[];
-  anchorZone: StudentAnchorZone | null;
+  anchorPoint: StudentAnchorPoint | null;
   dedupeStats: DedupeStats;
   busySchedule: BusyScheduleMap;
   syncedAt: string;
 }> {
   const db = getDb();
   const hasValidUserId = uuidSchema.safeParse(userId).success;
-  const shouldQueryProfile = !filter?.zoneId && !filter?.anchorZoneIdPromise && hasValidUserId;
-  const safeAnchorZonePromise = filter?.anchorZoneIdPromise
-    ? filter.anchorZoneIdPromise.catch(() => null)
+  const shouldQueryProfile = !filter?.anchorPointPromise && hasValidUserId;
+  const safeAnchorPointPromise = filter?.anchorPointPromise
+    ? filter.anchorPointPromise.catch(() => null)
     : Promise.resolve(null);
 
   const [
     profileRows,
-    resolvedAnchorZoneId,
-    zones,
+    resolvedAnchorPoint,
     busySchedule,
     allCompanies,
     listingRows,
@@ -184,14 +184,17 @@ export async function getFilteredJobsForUser(
     shouldQueryProfile
       ? withDbRetry(() =>
           db
-            .select({ anchorZoneId: profiles.anchorZoneId })
+            .select({
+              anchorLabel: profiles.anchorLabel,
+              anchorLat: profiles.anchorLat,
+              anchorLng: profiles.anchorLng,
+            })
             .from(profiles)
             .where(eq(profiles.id, userId))
             .limit(1)
         )
       : Promise.resolve([]),
-    safeAnchorZonePromise,
-    getAnchorZones(),
+    safeAnchorPointPromise,
     getBusyScheduleByUserId(userId),
     loadCompaniesWithPhotos(db),
     withDbRetry(() => db.select().from(jobListings)),
@@ -237,14 +240,11 @@ export async function getFilteredJobsForUser(
     mergedDuplicatesCount,
   } = deduplicateAndFilterJobs(rawJobs);
 
-  const preferredZoneId =
-    filter?.zoneId ?? resolvedAnchorZoneId ?? profileRows[0]?.anchorZoneId ?? null;
-  const anchorZone =
-    (preferredZoneId ? zones.find((zone) => zone.id === preferredZoneId) : undefined) ??
-    zones[0] ??
-    null;
+  const anchorPoint = filter?.anchorPointPromise
+    ? resolvedAnchorPoint
+    : mapAnchorPointFromRow(profileRows[0]);
   const distanceOrigin =
-    filter?.origin ?? (anchorZone ? { lat: anchorZone.lat, lng: anchorZone.lng } : null);
+    filter?.origin ?? (anchorPoint ? { lat: anchorPoint.lat, lng: anchorPoint.lng } : null);
 
   const companyById = new Map(allCompanies.map((company) => [company.id, company]));
   const items: MapJobItem[] = [];
@@ -313,7 +313,7 @@ export async function getFilteredJobsForUser(
 
   return {
     items,
-    anchorZone,
+    anchorPoint,
     dedupeStats: {
       expiredHiddenCount,
       mergedDuplicatesCount,

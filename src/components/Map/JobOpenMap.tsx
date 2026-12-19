@@ -3,13 +3,7 @@
 import '@openmapvn/openmapvn-gl/dist/maplibre-gl.css';
 
 import { type ComponentType, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Map as OpenMap,
-  Marker,
-  Popup,
-  type GeoJSONSource,
-  type StyleSpecification,
-} from '@openmapvn/openmapvn-gl';
+import { Map as OpenMap, Marker, Popup, type GeoJSONSource } from '@openmapvn/openmapvn-gl';
 import {
   IconBolt,
   IconCurrentLocation,
@@ -33,21 +27,28 @@ import {
   UnstyledButton,
   useComputedColorScheme,
 } from '@mantine/core';
+import { HANOI_DEFAULT_CENTER } from '@/domain/constants';
 import { JOB_STATUS_META } from '@/domain/jobLogic';
 import type {
   ClientGeoPosition,
   JobStatus,
   LocationSource,
   MapJobItem,
-  StudentAnchorZone,
+  StudentAnchorPoint,
 } from '@/domain/types';
 import { theme } from '@/theme';
+import {
+  buildFallbackMapStyle,
+  buildMapStyle,
+  getOpenMapApiKey,
+  initOpenMapInstance,
+} from './mapStyle';
 import classes from './JobOpenMap.module.css';
 
 export type { MapJobItem };
 
 export interface JobOpenMapProps {
-  center: StudentAnchorZone | null;
+  center: StudentAnchorPoint | null;
   radiusKm: number | null;
   items: MapJobItem[];
   selectedJobId: string | null;
@@ -58,6 +59,7 @@ export interface JobOpenMapProps {
   locateRevision?: number;
   onLocateClick?: () => void;
   onSwitchToAnchor?: () => void;
+  onEditAnchor?: () => void;
 }
 
 interface ActiveOriginState {
@@ -104,48 +106,6 @@ function MapPinVisual({ kind, compact = false }: Readonly<{ kind: PinKind; compa
       <Icon className={classes.pinIcon} size={compact ? 11 : 13} stroke={2.3} />
     </Box>
   );
-}
-
-function getOpenMapApiKey(): string {
-  return process.env.NEXT_PUBLIC_OPENMAPVN_API_KEY?.trim() ?? '';
-}
-
-function buildFallbackMapStyle(colorScheme: 'light' | 'dark'): StyleSpecification {
-  const tilePath = colorScheme === 'dark' ? 'dark_all' : 'rastertiles/voyager';
-  return {
-    version: 8,
-    sources: {
-      carto: {
-        type: 'raster',
-        tiles: [
-          `https://a.basemaps.cartocdn.com/${tilePath}/{z}/{x}/{y}.png`,
-          `https://b.basemaps.cartocdn.com/${tilePath}/{z}/{x}/{y}.png`,
-          `https://c.basemaps.cartocdn.com/${tilePath}/{z}/{x}/{y}.png`,
-        ],
-        tileSize: 256,
-        attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-      },
-    },
-    layers: [
-      {
-        id: 'carto-tiles',
-        type: 'raster',
-        source: 'carto',
-        minzoom: 0,
-        maxzoom: 19,
-      },
-    ],
-  };
-}
-
-function buildMapStyle(colorScheme: 'light' | 'dark'): string | StyleSpecification {
-  const apiKey = getOpenMapApiKey();
-  if (apiKey) {
-    const styleName = colorScheme === 'dark' ? 'night-v1' : 'day-v1';
-    return `https://maptiles.openmap.vn/styles/${styleName}/style.json?apikey=${encodeURIComponent(apiKey)}`;
-  }
-
-  return buildFallbackMapStyle(colorScheme);
 }
 
 function resolveBrandColor(): string {
@@ -203,7 +163,7 @@ function createCircleFeature(
 
 function syncRadiusOverlay(
   map: OpenMap,
-  origin: { lat: number; lng: number },
+  origin: { lat: number; lng: number } | null,
   radiusKm: number | null,
   brandColor: string
 ) {
@@ -212,13 +172,17 @@ function syncRadiusOverlay(
   }
 
   const data: GeoJSON.FeatureCollection<GeoJSON.Polygon> =
-    radiusKm && radiusKm > 0
+    origin && radiusKm && radiusKm > 0
       ? createCircleFeature(origin.lng, origin.lat, radiusKm)
       : { type: 'FeatureCollection', features: [] };
 
   const existingSource = map.getSource(RADIUS_SOURCE_ID) as GeoJSONSource | undefined;
   if (existingSource) {
     existingSource.setData(data);
+    return;
+  }
+
+  if (!origin) {
     return;
   }
 
@@ -244,12 +208,17 @@ function syncRadiusOverlay(
   });
 }
 
-function syncAccuracyOverlay(map: OpenMap, origin: ActiveOriginState, accuracyColor: string) {
+function syncAccuracyOverlay(
+  map: OpenMap,
+  origin: ActiveOriginState | null,
+  accuracyColor: string
+) {
   if (!map.isStyleLoaded()) {
     return;
   }
 
   const shouldRender =
+    origin !== null &&
     origin.source === 'gps' &&
     origin.accuracyMeters !== null &&
     origin.accuracyMeters >= MIN_ACCURACY_CIRCLE_METERS &&
@@ -295,67 +264,6 @@ function formatJobTooltip(item: MapJobItem): string {
   return `${item.company.name} • ${(item.job.hourlyWageVnd / 1000).toFixed(0)}k/h (${JOB_STATUS_META[item.job.status].label})`;
 }
 
-function initOpenMapInstance({
-  container,
-  style,
-  center,
-  onStyleLoad,
-  onError,
-  onFatalError,
-}: {
-  container: HTMLDivElement;
-  style: string | StyleSpecification;
-  center: [number, number];
-  onStyleLoad: (map: OpenMap) => void;
-  onError: (map: OpenMap) => void;
-  onFatalError: () => void;
-}): { map: OpenMap; cleanup: () => void } | null {
-  try {
-    const map = new OpenMap({
-      container,
-      style,
-      center,
-      zoom: 13,
-    });
-
-    const handleStyleLoad = () => onStyleLoad(map);
-    const handleMapError = () => onError(map);
-    const handleStyleImageMissing = (event: { id: string }) => {
-      if (!event.id || map.hasImage(event.id)) {
-        return;
-      }
-      map.addImage(event.id, { width: 1, height: 1, data: new Uint8Array(4) });
-    };
-
-    map.on('style.load', handleStyleLoad);
-    map.on('error', handleMapError);
-    map.on('styleimagemissing', handleStyleImageMissing);
-
-    // Imperatively resize the WebGL canvas on sidebar toggle without triggering React re-renders
-    let resizeObserver: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(() => {
-        map.resize();
-      });
-      resizeObserver.observe(container);
-    }
-
-    return {
-      map,
-      cleanup: () => {
-        resizeObserver?.disconnect();
-        map.off('style.load', handleStyleLoad);
-        map.off('error', handleMapError);
-        map.off('styleimagemissing', handleStyleImageMissing);
-        map.remove();
-      },
-    };
-  } catch {
-    onFatalError();
-    return null;
-  }
-}
-
 export function JobOpenMap({
   center,
   radiusKm,
@@ -368,6 +276,7 @@ export function JobOpenMap({
   locateRevision = 0,
   onLocateClick,
   onSwitchToAnchor,
+  onEditAnchor,
 }: Readonly<JobOpenMapProps>) {
   const computedColorScheme = useComputedColorScheme('light');
   const visibleItems = items;
@@ -399,7 +308,6 @@ export function JobOpenMap({
     };
   }, [locationSource, gpsPosition, center]);
 
-  const hasOrigin = activeOrigin !== null;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<OpenMap | null>(null);
   const jobMarkersRef = useRef<Marker[]>([]);
@@ -415,6 +323,7 @@ export function JobOpenMap({
   const prevSelectedJobIdRef = useRef<string | null>(selectedJobId);
   const prevLocateRevisionRef = useRef<number>(locateRevision);
   const prevLocationSourceRef = useRef<LocationSource>(activeOrigin?.source ?? 'anchor');
+  const prevAnchorKeyRef = useRef<string | null>(center ? `${center.lat},${center.lng}` : null);
   const latestOverlayRef = useRef<{ origin: ActiveOriginState | null; radiusKm: number | null }>({
     origin: activeOrigin,
     radiusKm,
@@ -442,20 +351,22 @@ export function JobOpenMap({
 
   useEffect(() => {
     const el = containerRef.current;
-    const startOrigin = latestOverlayRef.current.origin;
-    if (!hasOrigin || !startOrigin || !el || mapRef.current) {
+    if (!el || mapRef.current) {
       return undefined;
     }
+
+    const startOrigin = latestOverlayRef.current.origin;
+    const startCenter: [number, number] = startOrigin
+      ? [startOrigin.lng, startOrigin.lat]
+      : [HANOI_DEFAULT_CENTER.lng, HANOI_DEFAULT_CENTER.lat];
 
     const instance = initOpenMapInstance({
       container: el,
       style: buildMapStyle(initialColorSchemeRef.current),
-      center: [startOrigin.lng, startOrigin.lat],
+      center: startCenter,
+      zoom: startOrigin ? 13 : 12,
       onStyleLoad: (map) => {
         const { origin, radiusKm: overlayRadius } = latestOverlayRef.current;
-        if (!origin) {
-          return;
-        }
         syncRadiusOverlay(map, origin, overlayRadius, resolveBrandColor());
         syncAccuracyOverlay(map, origin, resolveAccuracyColor());
       },
@@ -498,7 +409,7 @@ export function JobOpenMap({
       instance.cleanup();
       mapRef.current = null;
     };
-  }, [hasOrigin]);
+  }, []);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -518,7 +429,7 @@ export function JobOpenMap({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !activeOrigin) {
+    if (!map) {
       return;
     }
     syncRadiusOverlay(map, activeOrigin, radiusKm, resolveBrandColor());
@@ -528,19 +439,18 @@ export function JobOpenMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !activeOrigin) {
-      return;
+      return undefined;
     }
 
     const isGps = activeOrigin.source === 'gps';
     const pinKind: PinKind = isGps ? 'user-gps' : 'user-anchor';
-    const ariaLabel = isGps ? 'Vị trí hiện tại của bạn (GPS)' : 'Vị trí khu vực neo';
+    const ariaLabel = isGps ? 'Vị trí hiện tại của bạn (GPS)' : 'Vị trí điểm neo';
     const popupText = isGps
       ? activeOrigin.accuracyMeters !== null
         ? `Vị trí hiện tại của bạn (GPS • sai số ±${activeOrigin.accuracyMeters} m)`
         : 'Vị trí hiện tại của bạn (GPS)'
-      : `Khu vực neo: ${activeOrigin.label}`;
+      : `Điểm neo: ${activeOrigin.label}`;
 
-    userMarkerRef.current?.remove();
     const el = document.createElement('button');
     el.type = 'button';
     el.className = classes.userLocationPin;
@@ -558,24 +468,34 @@ export function JobOpenMap({
       }
     });
 
-    userMarkerRef.current = new Marker({
+    const marker = new Marker({
       element: el,
       anchor: isGps ? 'center' : 'bottom',
       subpixelPositioning: true,
     })
       .setLngLat([activeOrigin.lng, activeOrigin.lat])
       .addTo(map);
+    userMarkerRef.current = marker;
     setUserPortalTarget({ key: `user-${pinKind}`, element: el, kind: pinKind });
+
+    return () => {
+      marker.remove();
+      if (userMarkerRef.current === marker) {
+        userMarkerRef.current = null;
+      }
+    };
   }, [activeOrigin]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !activeOrigin) {
+    if (!map) {
       return;
     }
 
+    const currentAnchorKey = center ? `${center.lat},${center.lng}` : null;
+
     if (
-      activeOrigin.source === 'gps' &&
+      activeOrigin?.source === 'gps' &&
       locateRevision > 0 &&
       locateRevision !== prevLocateRevisionRef.current
     ) {
@@ -585,9 +505,9 @@ export function JobOpenMap({
         essential: true,
       });
     } else if (
-      prevLocationSourceRef.current === 'gps' &&
-      activeOrigin.source === 'anchor' &&
-      center
+      activeOrigin?.source === 'anchor' &&
+      center &&
+      (prevLocationSourceRef.current === 'gps' || currentAnchorKey !== prevAnchorKeyRef.current)
     ) {
       map.flyTo({
         center: [center.lng, center.lat],
@@ -597,12 +517,13 @@ export function JobOpenMap({
     }
 
     prevLocateRevisionRef.current = locateRevision;
-    prevLocationSourceRef.current = activeOrigin.source;
+    prevLocationSourceRef.current = activeOrigin?.source ?? 'anchor';
+    prevAnchorKeyRef.current = currentAnchorKey;
   }, [activeOrigin, locateRevision, center]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!hasOrigin || !map) {
+    if (!map) {
       return;
     }
 
@@ -645,7 +566,7 @@ export function JobOpenMap({
       nextPortalTargets.push({ key: item.job.id, element: el, kind: item.job.status });
     }
     setJobPortalTargets(nextPortalTargets);
-  }, [visibleItems, hasOrigin]);
+  }, [visibleItems]);
 
   useEffect(() => {
     for (const marker of jobMarkersRef.current) {
@@ -697,34 +618,7 @@ export function JobOpenMap({
   const isGpsActive = activeOrigin?.source === 'gps';
   const activeUserPinKind: PinKind = isGpsActive ? 'user-gps' : 'user-anchor';
   const locateLabel = isGpsActive ? 'Cập nhật vị trí hiện tại' : 'Định vị vị trí hiện tại';
-
-  if (!activeOrigin) {
-    return (
-      <Stack gap="xs" className={classes.mapRoot}>
-        <Paper withBorder p="md" radius="md">
-          <Stack gap="sm" align="flex-start">
-            <Text size="sm" fw={600}>
-              Chưa có dữ liệu Khu vực neo trong cơ sở dữ liệu
-            </Text>
-            <Text size="xs" c="dimmed">
-              Bản đồ chưa có tọa độ mặc định từ cơ sở dữ liệu. Hãy bật định vị GPS để xem việc làm
-              quanh vị trí hiện tại của bạn.
-            </Text>
-            <Button
-              size="xs"
-              variant="light"
-              color="brand"
-              loading={isLocating}
-              leftSection={<IconCurrentLocation size={14} />}
-              onClick={handleLocateButtonClick}
-            >
-              Dùng vị trí hiện tại
-            </Button>
-          </Stack>
-        </Paper>
-      </Stack>
-    );
-  }
+  const fallbackAreaTitle = activeOrigin ? activeOrigin.label : 'Hà Nội';
 
   const legend = (
     <Paper withBorder radius="md" p="sm">
@@ -741,7 +635,7 @@ export function JobOpenMap({
           <Group gap="xs" wrap="nowrap">
             <MapPinVisual kind={activeUserPinKind} compact />
             <Text size="sm" fw={600}>
-              {isGpsActive ? 'Vị trí của bạn' : 'Khu vực neo'}
+              {isGpsActive ? 'Vị trí của bạn' : 'Điểm neo'}
             </Text>
           </Group>
         </Group>
@@ -753,45 +647,65 @@ export function JobOpenMap({
             <Badge
               size="sm"
               variant="light"
-              color={isGpsActive ? 'success' : 'neutral'}
+              color={isGpsActive ? 'success' : center ? 'neutral' : 'warning'}
               leftSection={
                 isGpsActive ? <IconCurrentLocation size={12} /> : <IconMapPin size={12} />
               }
             >
-              {isGpsActive ? 'GPS' : 'Neo'}
+              {isGpsActive ? 'GPS' : center ? 'Neo' : 'Chưa đặt điểm neo'}
             </Badge>
             <Text size="xs" c="dimmed">
-              Tâm tìm việc:{' '}
-              <Text span fw={600} c="var(--mantine-color-text)">
-                {activeOrigin.label}
-              </Text>
+              {activeOrigin ? (
+                <>
+                  Tâm tìm việc:{' '}
+                  <Text span fw={600} c="var(--mantine-color-text)">
+                    {activeOrigin.label}
+                  </Text>
+                </>
+              ) : (
+                'Đang xem toàn Hà Nội'
+              )}
             </Text>
           </Group>
 
-          {isGpsActive ? (
-            center ? (
+          <Group gap="xs" wrap="wrap">
+            {onEditAnchor ? (
+              <Button
+                size="compact-xs"
+                variant={center ? 'default' : 'filled'}
+                color="brand"
+                leftSection={<IconMapPin size={13} />}
+                onClick={onEditAnchor}
+              >
+                {center ? 'Đổi điểm neo' : 'Đặt điểm neo'}
+              </Button>
+            ) : null}
+
+            {isGpsActive ? (
+              center ? (
+                <Button
+                  size="compact-xs"
+                  variant="light"
+                  color="neutral"
+                  leftSection={<IconMapPin size={13} />}
+                  onClick={onSwitchToAnchor}
+                >
+                  Dùng điểm neo
+                </Button>
+              ) : null
+            ) : (
               <Button
                 size="compact-xs"
                 variant="light"
-                color="neutral"
-                leftSection={<IconMapPin size={13} />}
-                onClick={onSwitchToAnchor}
+                color="brand"
+                loading={isLocating}
+                leftSection={<IconCurrentLocation size={13} />}
+                onClick={handleLocateButtonClick}
               >
-                Dùng khu vực neo
+                Dùng vị trí hiện tại
               </Button>
-            ) : null
-          ) : (
-            <Button
-              size="compact-xs"
-              variant="light"
-              color="brand"
-              loading={isLocating}
-              leftSection={<IconCurrentLocation size={13} />}
-              onClick={handleLocateButtonClick}
-            >
-              Dùng vị trí hiện tại
-            </Button>
-          )}
+            )}
+          </Group>
         </Group>
       </Stack>
     </Paper>
@@ -804,7 +718,7 @@ export function JobOpenMap({
           <Stack gap="xs">
             <Group justify="space-between" wrap="wrap">
               <Text size="sm" fw={600}>
-                Bản đồ ghim việc làm quanh {activeOrigin.label}
+                Bản đồ ghim việc làm quanh {fallbackAreaTitle}
               </Text>
               <ButtonFallbackLocate
                 label={locateLabel}
@@ -881,7 +795,7 @@ export function JobOpenMap({
           </Tooltip>
         </ActionIcon.Group>
       </Box>
-      {userPortalTarget
+      {activeOrigin && userPortalTarget
         ? createPortal(
             <MapPinVisual kind={userPortalTarget.kind} />,
             userPortalTarget.element,

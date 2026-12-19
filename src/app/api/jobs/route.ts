@@ -28,7 +28,6 @@ export async function GET(request: NextRequest) {
   const rawPeriods = searchParams.getAll('periods').filter((entry) => entry.trim() !== '');
   const parsedQuery = jobsFilterQuerySchema.safeParse({
     q: searchParams.get('q') ?? undefined,
-    zoneId: getOptionalSearchParam(searchParams, 'zoneId'),
     lat: getOptionalSearchParam(searchParams, 'lat'),
     lng: getOptionalSearchParam(searchParams, 'lng'),
     radiusKm: searchParams.get('radiusKm') ?? undefined,
@@ -52,14 +51,10 @@ export async function GET(request: NextRequest) {
   const onboardedPromise = requireOnboardedUser({ mode: 'throw', verification: 'claims' });
   const filter: JobsFilterInput = {
     ...(parsedQuery.data.q !== undefined ? { search: parsedQuery.data.q } : {}),
-    ...(parsedQuery.data.zoneId !== undefined
-      ? { zoneId: parsedQuery.data.zoneId }
-      : {
-          anchorZoneIdPromise: onboardedPromise.then(
-            ({ profile }) => profile.anchorZoneId ?? null,
-            () => null
-          ),
-        }),
+    anchorPointPromise: onboardedPromise.then(
+      ({ profile }) => profile.anchorPoint ?? null,
+      () => null
+    ),
     ...(parsedQuery.data.lat !== undefined && parsedQuery.data.lng !== undefined
       ? { origin: { lat: parsedQuery.data.lat, lng: parsedQuery.data.lng } }
       : {}),
@@ -81,7 +76,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         items: result.items,
-        anchorZone: result.anchorZone,
+        anchorPoint: result.anchorPoint,
         dedupeStats: result.dedupeStats,
         syncedAt: result.syncedAt,
       },

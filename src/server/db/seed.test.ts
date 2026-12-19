@@ -115,6 +115,30 @@ describe('PostgreSQL Drizzle schema (16 tables)', () => {
     expect(sqlText).toContain('job_shifts_hour_range_check');
     expect(sqlText).toContain('community_posts_rating_range_check');
   });
+
+  it('defines configurable anchor columns and migration 0004 cleanly', () => {
+    const profileCfg = getTableConfig(schema.profiles);
+    expect(profileCfg.columns.map((c) => c.name)).toEqual(
+      expect.arrayContaining(['anchor_label', 'anchor_lat', 'anchor_lng'])
+    );
+    expect(profileCfg.columns.map((c) => c.name)).not.toContain('anchor_zone_id');
+    expect(profileCfg.checks.map((c) => c.name)).toContain(
+      'profiles_anchor_point_consistency_check'
+    );
+
+    const migration0004Path = path.resolve(
+      process.cwd(),
+      'drizzle',
+      '0004_configurable_anchor_point.sql'
+    );
+    expect(fs.existsSync(migration0004Path)).toBe(true);
+    const migration0004Sql = fs.readFileSync(migration0004Path, 'utf8');
+    expect(migration0004Sql).toContain('anchor_label');
+    expect(migration0004Sql).toContain('anchor_lat');
+    expect(migration0004Sql).toContain('anchor_lng');
+    expect(migration0004Sql).toContain('DROP COLUMN "anchor_zone_id"');
+    expect(migration0004Sql).toContain('profiles_anchor_point_consistency_check');
+  });
 });
 
 describe('buildSeedRecords (deterministic fixtures & FK integrity)', () => {
@@ -188,7 +212,6 @@ describe('buildSeedRecords (deterministic fixtures & FK integrity)', () => {
   it('maintains strict foreign key integrity and CHECK constraints across all entities', () => {
     const seed = buildSeedRecords(FIXED_NOW_MS);
 
-    const anchorZoneIds = new Set(seed.anchorZones.map((z) => z.id));
     const profileIds = new Set(seed.profiles.map((p) => p.id));
     const companyIds = new Set(seed.companies.map((c) => c.id));
     const jobIds = new Set(seed.jobListings.map((j) => j.id));
@@ -197,7 +220,16 @@ describe('buildSeedRecords (deterministic fixtures & FK integrity)', () => {
     const threadById = new Map(seed.chatThreads.map((t) => [t.id, t]));
 
     for (const profile of seed.profiles) {
-      expect(anchorZoneIds.has(profile.anchorZoneId)).toBe(true);
+      const hasAnyAnchor =
+        profile.anchorLabel !== null || profile.anchorLat !== null || profile.anchorLng !== null;
+      if (hasAnyAnchor) {
+        expect(typeof profile.anchorLabel).toBe('string');
+        expect(profile.anchorLabel!.trim().length).toBeGreaterThan(0);
+        expect(profile.anchorLat).toBeGreaterThanOrEqual(-90);
+        expect(profile.anchorLat).toBeLessThanOrEqual(90);
+        expect(profile.anchorLng).toBeGreaterThanOrEqual(-180);
+        expect(profile.anchorLng).toBeLessThanOrEqual(180);
+      }
     }
 
     for (const block of seed.studentBusyBlocks) {
